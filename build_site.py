@@ -173,12 +173,18 @@ a.linkbox:visited .isvisited { color: #b7b7b7; }
 .infowrapper h5 { margin: 0; padding: 0; font-weight: normal; background-color: rgba(255, 255, 255, 0.6); }
 .infowrapper .inventor { font-size: 90%; background-color: rgba(255, 255, 255, 0.6); }
 
-/* --- category index --- */
-.cat { display: block; margin-bottom: 1.6em; text-decoration: none; color: #2a2424; }
-.cat h2 { font-size: 1.5em; }
-.cat:hover h2 { color: #ec4141; }
-.cat .sub { font-family: sans-serif; font-size: 80%; color: #979aaa; }
-.cat .thumbs img { height: 5em; width: auto; margin: .4em .6em 0 0; vertical-align: bottom; }
+/* --- category index: cards, 2-3 columns --- */
+.cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24em), 1fr)); gap: 1.6em;
+  max-width: 84em; }
+.cat { display: flex; flex-direction: column; border: 1px solid #e4e4ea; padding: 1em 1.2em; text-decoration: none;
+  color: #2a2424; background: white; }
+a.cat:hover { border-color: #b7b7b7; }
+a.cat:hover h2 { color: #ec4141; }
+.cat .thumbs { display: flex; gap: .6em; align-items: flex-end; height: 7em; overflow: hidden; margin-bottom: .8em; }
+.cat .thumbs img { max-height: 7em; max-width: 7em; width: auto; height: auto; }
+.cat h2 { font-size: 1.4em; line-height: 1.1; }
+.cat .notes { font-size: 95%; margin: .4em 0; }
+.cat .sub { font-family: sans-serif; font-size: 80%; color: #979aaa; margin-top: auto; }
 .cat.todo { opacity: .45; }
 
 /* --- patent view --- */
@@ -291,21 +297,23 @@ def patent_page(cat: dict, i: int) -> str:
 
 
 def index_page(cats: dict, built: dict) -> str:
-    items = []
+    cards = []
     for slug, c in cats.items():
         b = built.get(slug)
+        notes = f"<p class='notes'>{esc(c.get('notes', ''))}</p>"
         if b and b["patents"]:
             pats = b["patents"]
-            imgs = "".join(f'<img src="{thumb(p)}" alt="">' for p in pats[:: max(len(pats) // 8, 1)][:8])
-            items.append(f"""<a class='cat' href="{slug}.html"><h2>{esc(c["name"])}</h2>
-  <div class='sub'>{len(pats)} of {b["total"]} patents · {pats[0]["year"]}–{pats[-1]["year"]} · {esc(c.get("notes", ""))}</div>
-  <div class='thumbs'>{imgs}</div></a>""")
+            withfig = [p for p in pats if p["figures"]] or pats
+            imgs = "".join(f'<img src="{thumb(p)}" alt="">' for p in withfig[:: max(len(withfig) // 5, 1)][:5])
+            cards.append(f"""<a class='cat' href="{slug}.html"><div class='thumbs'>{imgs}</div>
+  <h2>{esc(c["name"])}</h2>{notes}
+  <div class='sub'>{len(pats)} of {b["total"]} patents · {pats[0]["year"]}–{pats[-1]["year"]}</div></a>""")
         else:
-            items.append(f"""<div class='cat todo'><h2>{esc(c["name"])}</h2>
-  <div class='sub'>{esc(c.get("status", ""))} · not downloaded · {esc(c.get("notes", ""))}</div></div>""")
+            cards.append(f"""<div class='cat todo'><h2>{esc(c["name"])}</h2>{notes}
+  <div class='sub'>{esc(c.get("status", ""))} · not downloaded</div></div>""")
     return page("Patent decoder", f"""
 <div class='pagehead'><h1>Patent decoder</h1><div class='sub'>categories</div></div>
-{"".join(items)}""")
+<div class='cats'>{"".join(cards)}</div>""")
 
 
 def main():

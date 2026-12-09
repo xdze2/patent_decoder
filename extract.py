@@ -16,7 +16,7 @@ Pipeline, per drawing page (CPU only):
 
 Outputs (shared cache, re-runs skip what exists):
   data/cache/extract/<id>.json      header, figures (label, bbox), OCR lines
-  data/cache/figures/<id>-fig<label>.png
+  data/cache/figures/<id>/fig<label>.png
   data/cache/debug/<id>.png         (--debug) page with the detected boxes drawn on it
 """
 
@@ -38,7 +38,8 @@ INK = 160  # gray level below which a pixel is ink
 MERGE_RADIUS = 14  # px at WORK_DPI: strokes closer than ~2.4 mm belong to the same figure
 MIN_FIG_SIDE = 40  # px at WORK_DPI: smaller candidates are noise or stray letters
 
-CAPTION = re.compile(r"^\s*f[il1]g[\s.:,;]*([0-9IlO]{1,2}|[A-Z])?\b", re.I)
+# "Fig. 1", as OCR reads old engraved captions: Fig, Pig, Iig, F'ig, Fzg, BFig.1 ...
+CAPTION = re.compile(r"[fpi1]['’]?[il1rz]?[gq]\W*(\d{1,2}|[a-z])\b", re.I)
 SIGNATURE = re.compile(r"witness|inventor|attorney|attest", re.I)
 NUMBER = re.compile(r"(?:N|IV|JV)\D{0,3}(\d{1,3}[,.]\d{3})")
 DATE = re.compile(r"patent\w*\s+(.+)", re.I)
@@ -62,7 +63,7 @@ def native_dpi(page: pymupdf.Page) -> float:
 _ocr = None
 
 
-def ocr(img: np.ndarray) -> list[dict]:
+def _run_ocr(img: np.ndarray) -> list[dict]:
     global _ocr
     if _ocr is None:
         from rapidocr import RapidOCR  # slow import, only when needed
@@ -79,11 +80,52 @@ def ocr(img: np.ndarray) -> list[dict]:
     return lines
 
 
+BARE_FIG = re.compile(r"^\W*[fpi1]['’]?[il1rz]?[gq]\W*$", re.I)
+
+
+def complete_bare_captions(img: np.ndarray, lines: list[dict]) -> None:
+    """OCR sometimes reads "Fig" and drops the number: re-read a wider box to get it."""
+    h, w = img.shape
+    for ln in lines:
+        if not BARE_FIG.match(ln["text"]) or ln.get("rotated"):
+            continue
+        x0, y0, x1, y1 = ln["bbox"]
+        bh = y1 - y0
+        box = [max(x0 - bh // 2, 0), max(y0 - bh // 3, 0), min(x1 + 2 * bh, w), min(y1 + bh // 3, h)]
+        pad = np.full((box[3] - box[1] + 2 * bh, box[2] - box[0] + 2 * bh), 255, np.uint8)
+        pad[bh:-bh, bh:-bh] = img[box[1] : box[3], box[0] : box[2]]
+        for r in _run_ocr(pad):
+            if fig_label(r["text"]):
+                ln.update(text=r["text"], bbox=box, completed=True)
+                break
+
+
+def ocr(img: np.ndarray) -> list[dict]:
+    """OCR the page, plus passes on the page turned 90 deg both ways to catch the vertical
+    "Fig. n" captions (only new captions are kept from those passes)."""
+    lines = _run_ocr(img)
+    h, w = img.shape
+    for k in (-1, 1):  # -1: clockwise, 1: counter-clockwise
+        for ln in _run_ocr(np.ascontiguousarray(np.rot90(img, k))):
+            if fig_label(ln["text"]) is None:
+                continue
+            x0, y0, x1, y1 = ln["bbox"]
+            # back to page coordinates. cw: x' = h-1-y, y' = x ; ccw: x' = y, y' = w-1-x
+            box = [y0, h - 1 - x1, y1, h - 1 - x0] if k == -1 else [w - 1 - y1, x0, w - 1 - y0, x1]
+            if any(rect_dist(box, o["bbox"]) == 0 and fig_label(o["text"]) for o in lines):
+                continue
+            # a rotated caption read as garbage by the normal pass: replace it
+            lines = [o for o in lines if not (rect_dist(box, o["bbox"]) == 0 and len(o["text"]) <= 12)]
+            lines.append(ln | {"bbox": box, "rotated": True})
+    complete_bare_captions(img, lines)
+    return lines
+
+
 def fig_label(text: str) -> str | None:
-    m = CAPTION.match(text)
+    m = CAPTION.search(text) if len(text.strip()) <= 12 else None
     if not m:
         return None
-    lab = (m.group(1) or "?").upper()
+    lab = m.group(1).upper()
     return {"I": "1", "L": "1", "O": "0"}.get(lab, lab) if len(lab) == 1 else lab.replace("O", "0").replace("I", "1")
 
 
@@ -93,6 +135,12 @@ def classify(lines: list[dict], height: int) -> None:
         ln["kind"] = "label"
         if (lab := fig_label(ln["text"])) is not None:
             ln["kind"], ln["fig"] = "caption", lab
+            # erase the caption only if its box holds nothing else: no extra letters
+            # ("BFig.1") and a box no bigger than its text (OCR boxes can span a drawing)
+            x0, y0, x1, y1 = ln["bbox"]
+            long_side, short_side = max(x1 - x0, y1 - y0), min(x1 - x0, y1 - y0)
+            extra = len(re.sub(r"\W", "", ln["text"])) - len(re.sub(r"\W", "", CAPTION.search(ln["text"]).group(0)))
+            ln["erase"] = extra == 0 and long_side <= len(ln["text"]) * short_side * 0.9
 
     # signature block: from the first "Witnesses"/"Inventor" line down, in the lower half
     sig = [ln["bbox"][1] for ln in lines if SIGNATURE.search(ln["text"]) and ln["bbox"][1] > height / 2]
@@ -110,6 +158,11 @@ def classify(lines: list[dict], height: int) -> None:
             break
         ln["kind"] = "header"
         prev_bottom = max(prev_bottom or 0, ln["bbox"][3])
+
+    # any other long line of text is handwriting, not drawing (signatures OCR missed, notes)
+    for ln in lines:
+        if ln["kind"] == "label" and sum(ch.isalnum() for ch in ln["text"]) >= 5:
+            ln["kind"] = "text"
     return sig_top
 
 
@@ -155,7 +208,7 @@ def segment(img: np.ndarray, lines: list[dict], sig_top: int | None) -> list[dic
     ink = img < INK
     # erase the text that is not part of a drawing
     for ln in lines:
-        if ln["kind"] in ("header", "caption", "signature"):
+        if ln["kind"] in ("header", "signature", "text") or (ln["kind"] == "caption" and ln["erase"]):
             x0, y0, x1, y1 = ln["bbox"]
             ink[max(y0 - 3, 0) : y1 + 3, max(x0 - 3, 0) : x1 + 3] = False
     if sig_top is not None:
@@ -165,17 +218,21 @@ def segment(img: np.ndarray, lines: list[dict], sig_top: int | None) -> list[dic
     ink = remove_borders(ink)
 
     grown = ndimage.binary_dilation(ink, structure=disk(MERGE_RADIUS))
-    lab, n = ndimage.label(grown)
+    lab, _ = ndimage.label(grown)
     lab = lab * ink  # keep only the real ink pixels, tagged with their group
-    cands = []
+    blobs = {}
     for i, sl in enumerate(ndimage.find_objects(lab), 1):
         if sl is None:
             continue
+        sub = lab[sl]
+        n_ink = int((sub == i).sum())
         y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
-        if max(y1 - y0, x1 - x0) < MIN_FIG_SIDE:
+        area = (y1 - y0) * (x1 - x0)
+        if n_ink < 15 or (area > 1500 and n_ink / area > 0.6):  # specks, solid blots
+            sub[sub == i] = 0
             continue
-        cands.append({"id": i, "bbox": [x0, y0, x1, y1], "ink": int((lab[sl] == i).sum())})
-    return cands, lab
+        blobs[i] = {"bbox": [x0, y0, x1, y1], "ink": n_ink}
+    return blobs, lab
 
 
 def rect_dist(a, b) -> float:
@@ -184,12 +241,82 @@ def rect_dist(a, b) -> float:
     return float(np.hypot(dx, dy))
 
 
-def assign_captions(cands: list[dict], lines: list[dict]) -> None:
+def nearest_label(lab: np.ndarray, box, max_dist: float) -> int:
+    """Label of the ink pixel closest to a box (0 if none within max_dist)."""
+    x0, y0, x1, y1 = box
+    m = int(max_dist)
+    H, W = lab.shape
+    wy0, wx0, wy1, wx1 = max(y0 - m, 0), max(x0 - m, 0), min(y1 + m, H), min(x1 + m, W)
+    win = lab[wy0:wy1, wx0:wx1]
+    if not win.any():
+        return 0
+    outside = np.ones(win.shape, bool)
+    outside[max(y0 - wy0, 0) : y1 - wy0, max(x0 - wx0, 0) : x1 - wx0] = False  # distance from the box
+    dist = ndimage.distance_transform_edt(outside)
+    dist[win == 0] = np.inf
+    j = np.unravel_index(np.argmin(dist), dist.shape)
+    return int(win[j]) if dist[j] <= max_dist else 0
+
+
+def build_figures(blobs: dict, lab: np.ndarray, lines: list[dict]) -> tuple[np.ndarray, list[dict]]:
+    """Group the blobs into figures. Returns a figure-index image (0 = not a figure) and the figures."""
+    fig_img = np.zeros(lab.shape, np.int32)
+    figs = []  # {"label", "captioned"}
+
+    def new_fig(mask, label, captioned):
+        figs.append({"label": label, "captioned": captioned})
+        fig_img[mask] = len(figs)
+
+    # 1. each caption goes to the closest ink
+    caps_of = {}
     for ln in lines:
-        if ln["kind"] != "caption" or not cands:
+        if ln["kind"] == "caption" and (b := nearest_label(lab, ln["bbox"], 250)):
+            caps_of.setdefault(b, []).append(ln)
+
+    for b, caps in caps_of.items():
+        mask = lab == b
+        if len(caps) == 1:
+            new_fig(mask, caps[0]["fig"], True)
             continue
-        best = min(cands, key=lambda c: rect_dist(c["bbox"], ln["bbox"]))
-        best.setdefault("captions", []).append(ln["fig"])
+        # 2. several captions on one blob: figures stuck together (shared axis line...):
+        #    split into finer parts and give each part to its closest caption
+        parts, n = ndimage.label(ndimage.binary_dilation(mask, structure=disk(4)))
+        parts = parts * mask
+        owner = np.full(n + 1, -1)
+        for i, sl in enumerate(ndimage.find_objects(parts), 1):
+            if sl is not None:
+                bb = [sl[1].start, sl[0].start, sl[1].stop, sl[0].stop]
+                owner[i] = min(range(len(caps)), key=lambda c: rect_dist(bb, caps[c]["bbox"]))
+        for c, ln in enumerate(caps):
+            new_fig((owner[parts] == c) & mask, ln["fig"], True)
+
+    text = np.zeros(lab.shape, bool)
+    for ln in lines:
+        if ln["kind"] != "caption":
+            x0, y0, x1, y1 = ln["bbox"]
+            text[y0:y1, x0:x1] = True
+
+    # 3. uncaptioned blobs: small ones are stray letters / leader lines of a nearby figure,
+    #    large ones are figures whose caption OCR missed
+    for b, info in blobs.items():
+        if b in caps_of:
+            continue
+        x0, y0, x1, y1 = info["bbox"]
+        side = max(x1 - x0, y1 - y0)
+        near = nearest_label(fig_img, info["bbox"], 60) if figs else 0
+        if near and side < 120:
+            fig_img[lab == b] = near
+        elif side >= 80 and info["ink"] >= 400 and text[lab == b].mean() < 0.4 \
+                and not (min(x1 - x0, y1 - y0) < 30 and side > 6 * min(x1 - x0, y1 - y0)):  # a line of print
+            new_fig(lab == b, None, False)
+
+    for i, f in enumerate(figs, 1):
+        ys, xs = np.nonzero(fig_img == i)
+        if not len(xs):  # a caption that got no part when splitting
+            f["bbox"] = None
+            continue
+        f["bbox"] = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+    return fig_img, figs
 
 
 # ---------------------------------------------------------------- main
@@ -199,36 +326,32 @@ def process(pid: str, debug: bool = False) -> dict:
     img = render(page, WORK_DPI)
     lines = ocr(img)
     sig_top = classify(lines, img.shape[0])
-    cands, lab = segment(img, lines, sig_top)
-    assign_captions(cands, lines)
+    blobs, lab = segment(img, lines, sig_top)
+    fig_img, figs = build_figures(blobs, lab, lines)
 
-    hi_dpi = native_dpi(page)
-    hi = render(page, hi_dpi)
+    hi = render(page, native_dpi(page))
     k = hi.shape[1] / img.shape[1]
-    lab_hi = np.asarray(Image.fromarray(lab.astype(np.int32)).resize(hi.shape[::-1], Image.NEAREST))
+    up = lambda a: np.asarray(Image.fromarray(a.astype(np.int32)).resize(hi.shape[::-1], Image.NEAREST))
+    lab_hi, fig_hi = up(lab), up(fig_img)
+    (FIGS / pid).mkdir(exist_ok=True)
 
-    figures = []
-    for n, c in enumerate(sorted(cands, key=lambda c: (c["bbox"][1], c["bbox"][0]))):
-        caps = c.get("captions", [])
-        label = "+".join(caps) if caps else f"x{n}"
-        x0, y0, x1, y1 = (int(v * k) for v in c["bbox"])
+    figures, n_unk = [], 0
+    kept = [(i, f) for i, f in enumerate(figs, 1) if f["bbox"]]
+    for i, f in sorted(kept, key=lambda t: (t[1]["bbox"][1], t[1]["bbox"][0])):
+        if f["label"] is None:
+            n_unk += 1
+            f["label"] = f"x{n_unk}"
+        x0, y0, x1, y1 = (int(v * k) for v in f["bbox"])
         pad = int(6 * k)
         y0, x0 = max(y0 - pad, 0), max(x0 - pad, 0)
         y1, x1 = min(y1 + pad, hi.shape[0]), min(x1 + pad, hi.shape[1])
         crop = hi[y0:y1, x0:x1].copy()
-        other = lab_hi[y0:y1, x0:x1]
-        # erase the ink belonging to other figures (dilated a bit to catch antialiasing)
-        foreign = ndimage.binary_dilation((other > 0) & (other != c["id"]), iterations=2)
-        crop[foreign & (crop < 250)] = 255
-        name = f"{pid}-fig{label}.png"
+        # erase whatever ink in the box is not part of this figure (neighbours, text, specks)
+        mine = ndimage.binary_dilation(fig_hi[y0:y1, x0:x1] == i, iterations=int(2 * k))
+        crop[~mine] = 255
+        name = f"{pid}/fig{f['label']}.png"
         Image.fromarray(crop).save(FIGS / name)
-        figures.append({
-            "label": label,
-            "captioned": bool(caps),
-            "merged": len(caps) > 1,  # several captions on one blob: probably 2 figures stuck together
-            "bbox": c["bbox"],
-            "file": name,
-        })
+        figures.append(f | {"file": name})
 
     result = {"id": pid, "work_dpi": WORK_DPI, "size": list(img.shape[::-1]), "header": parse_header(lines),
               "figures": figures, "ocr": lines}
@@ -238,7 +361,7 @@ def process(pid: str, debug: bool = False) -> dict:
     return result
 
 
-COLORS = {"header": "blue", "caption": "green", "signature": "orange", "label": "purple"}
+COLORS = {"header": "blue", "caption": "green", "signature": "orange", "text": "orange", "label": "purple"}
 
 
 def draw_debug(pid, img, lines, figures):
@@ -271,7 +394,7 @@ def main():
             continue
         r = process(pid, debug=args.debug)
         h = r["header"]
-        figs = ", ".join(f["label"] + ("(merged)" if f["merged"] else "") for f in r["figures"])
+        figs = ", ".join(f["label"] for f in r["figures"])
         print(f"[{i}/{len(ids)}] {pid}: {h.get('inventor', '?')} | {h.get('title', '?')} | figs: {figs}")
 
 

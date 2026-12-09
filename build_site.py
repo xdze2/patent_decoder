@@ -43,12 +43,12 @@ def fmt_date(d: str) -> str:
 
 
 def clean_title(t: str) -> str:
-    t = t.strip().rstrip(".")
+    t = t.strip().rstrip(".,;: ")
     return t.capitalize() if t.isupper() else t
 
 
 def clean_name(n: str) -> str:
-    n = n.strip().rstrip(",.")
+    n = n.strip().rstrip(",.;: ")
     return n.title() if n.isupper() else n
 
 
@@ -150,7 +150,9 @@ body { margin: 30px; margin-top: 15px; margin-bottom: 5em; color: #2a2424; font-
 h1, h2, h3, h4, h5, h6 { margin: 0; padding: 0; }
 .error { font-weight: normal; font-family: sans-serif; font-size: 90%; color: #d6d6df; }
 .error .unicodeicon { font-size: 190%; display: block; }
-.ocr { border-bottom: 1px dotted #b7b7b7; }
+.back { display: inline-block; margin-bottom: .6em; text-decoration: none; color: #2a2424; opacity: .4;
+  font-family: sans-serif; font-size: .9em; font-weight: bold; }
+.back:hover { color: #ec4141; opacity: 1; }
 
 /* --- list --- */
 .pagehead { margin-bottom: 1.2em; }
@@ -193,14 +195,15 @@ a.cat:hover h2 { color: #ec4141; }
 .boite_info .patentnumber { font-family: courier, monospace, monospace; font-size: 110%; font-weight: bold;
   color: #bbb; margin-right: 2em; }
 .boite_info .code_cpc { font-family: sans-serif; font-size: 80%; font-weight: normal; color: #979aaa; }
-.boite_info .date_line { display: flex; align-items: center; }
-.boite_info .date { font-size: 120%; margin-right: 1em; margin-left: 2px; }
-.boite_info .inventor { font-size: 95%; }
+.boite_info h1 { margin-top: .1em; }
+.boite_info .date_line { display: flex; align-items: baseline; gap: 1em; margin-top: .35em; margin-left: 2px; }
+.boite_info .date { font-size: 120%; }
+.boite_info .inventor { font-size: 105%; font-style: italic; color: #5a5252; }
 .boite_view { display: flex; align-items: flex-start; }
 .figures { max-width: 44em; text-align: center; flex: 1 1 auto; }
 .figures figure { display: inline-block; margin: .6em .8em; vertical-align: middle; max-width: 100%; }
 .figures img { vertical-align: middle; max-width: 100%; height: auto; }
-.figures figcaption { font-family: sans-serif; font-size: 75%; color: #bbb; }
+.figures figcaption { font-family: serif; font-style: italic; font-size: 95%; color: #8b8589; margin-top: .2em; }
 .legende { position: sticky; top: 1em; max-height: 95vh; overflow: auto; min-width: 16em; flex: 0 1 26em;
   padding: 0.6em; margin: 0.4em; background-color: #f1f1f3; }
 .legende h4 { font-size: 0.8em; margin-bottom: .4em; }
@@ -257,10 +260,10 @@ def list_page(cat: dict) -> str:
 </div>""")
     n_figs = sum(len(p["figures"]) for p in cat["patents"])
     return page(cat["name"], f"""
+<a class='back' href="index.html">🡄 all categories</a>
 <div class='pagehead'><h1>{esc(cat["name"])}</h1>
 <div class='sub'>{len(cat["patents"])} of {cat["total"]} patents · {n_figs} figures · {esc(cat["query"])}</div></div>
-{"".join(groups) or "<div class='error'><span class='unicodeicon'>🙈</span> no drawings downloaded</div>"}
-<p class='navlinks'><a href="index.html">all categories 🡄</a></p>""")
+{"".join(groups) or "<div class='error'><span class='unicodeicon'>🙈</span> no drawings downloaded</div>"}""")
 
 
 def patent_page(cat: dict, i: int) -> str:
@@ -279,8 +282,8 @@ def patent_page(cat: dict, i: int) -> str:
         nav.append(f'<a href="{pats[i - 1]["id"]}.html">previous 🡐</a>')
     if i + 1 < len(pats):
         nav.append(f'<a href="{pats[i + 1]["id"]}.html">next 🡒</a>')
-    nav.append(f'<a href="../{cat["slug"]}.html">back to the list 🡄</a>')
     return page(p["id"], f"""
+<a class='back' href="../{cat["slug"]}.html">🡄 {esc(cat["name"])}</a>
 <div class='boite_info'>
   <span class='patentnumber'>{p["id"]}</span>
   <h1>{ocr_span(p["title"], p["title_ocr"])}</h1>

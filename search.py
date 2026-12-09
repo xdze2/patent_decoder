@@ -25,6 +25,15 @@ def parse(doc: dict) -> dict:
     names = [i["inventor-name"]["name"]["$"] for i in inventors if i.get("@data-format") == "original"]
     names = names or [i["inventor-name"]["name"]["$"] for i in inventors]
 
+    cpc, uspc = [], []
+    for c in as_list(bib.get("patent-classifications", {}).get("patent-classification", [])):
+        scheme = c["classification-scheme"]["@scheme"]
+        if scheme.startswith("CPC"):
+            code = "".join(c[k]["$"] for k in ("section", "class", "subclass", "main-group")) + "/" + c["subgroup"]["$"]
+            cpc += [code] if code not in cpc else []
+        elif scheme == "UC":  # old US classification, assigned by the USPTO
+            uspc.append(c["classification-symbol"]["$"])
+
     return {
         "id": f'{docdb["country"]["$"]}{docdb["doc-number"]["$"]}{docdb["kind"]["$"]}',
         "country": docdb["country"]["$"],
@@ -33,6 +42,8 @@ def parse(doc: dict) -> dict:
         "date": docdb.get("date", {}).get("$", ""),
         "title": title,
         "inventors": names,
+        "cpc": cpc,
+        "uspc": uspc,
     }
 
 

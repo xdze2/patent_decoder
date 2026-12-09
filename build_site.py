@@ -18,6 +18,10 @@ import argparse
 import html
 import json
 import re
+import urllib.parse
+from collections import Counter
+
+import cpc
 from pathlib import Path
 
 import pymupdf
@@ -127,6 +131,8 @@ def patent_record(p: dict) -> dict | None:
         "figures": figures,
         "sheet": {"src": f"img/{pid}/sheet.png", "w": sw, "h": sh},
         "extracted": bool(ext),
+        "cpc": p.get("cpc", []),
+        "uspc": p.get("uspc", []),
     }
 
 
@@ -138,8 +144,13 @@ def load_category(slug: str, cat: dict) -> dict | None:
     drawings = json.loads((d / "drawings.json").read_text())
     patents = [r for p in search if p["id"] in drawings and (r := patent_record(p))]
     patents.sort(key=lambda r: r["date"])
-    return {"slug": slug, "name": cat["name"], "notes": cat.get("notes", ""), "query": cat["query"],
-            "total": len(search), "patents": patents}
+    roots = cpc.query_codes(cat["query"])
+    in_scheme = {c for r in roots for c in cpc.scheme(r)}
+    codes = Counter(c for p in search for c in set(p.get("cpc", [])) if c in in_scheme)
+    return {"slug": slug, "name": cat["name"], "roots": roots, "codes": codes,
+            "unclassified": sum(1 for p in search if not in_scheme & set(p.get("cpc", []))), "notes": cat.get("notes", ""), "query": cat["query"],
+            "total": len(search), "patents": patents,
+            "countries": Counter(p["country"] for p in search)}
 
 
 # ---------------------------------------------------------------- html (same look as v1)
@@ -158,6 +169,27 @@ h1, h2, h3, h4, h5, h6 { margin: 0; padding: 0; }
 .pagehead { margin-bottom: 1.2em; }
 .pagehead h1 { font-size: 2.2em; line-height: 98%; }
 .pagehead .sub { font-family: sans-serif; font-size: 80%; color: #979aaa; margin-top: .3em; }
+.encart { display: flex; flex-wrap: wrap; gap: 1.2em 3em; border: 1px solid #2a2424;
+  padding: 1em 1.3em; margin-bottom: 2em; max-width: 84em; font-family: serif; font-size: 95%; color: #2a2424; }
+.encart section { flex: 1 1 24em; }
+.encart section.wide { flex-basis: 100%; }
+.encart h4 { font-family: courier, monospace; font-size: 85%; text-transform: uppercase; letter-spacing: .08em; color: #5a5a66; margin-bottom: .6em; }
+.encart dl { display: grid; grid-template-columns: max-content 1fr; gap: .35em 1em; margin: 0; }
+.encart dt { color: #5a5a66; }
+.encart dd { margin: 0; }
+.encart .sym { font-family: courier, monospace; font-weight: bold; margin-right: .4em; }
+.encart .path { color: #5a5a66; font-size: 90%; margin-top: .2em; }
+.encart .path span { font-family: courier, monospace; cursor: help; border-bottom: 1px dotted #979aaa; }
+.encart .kw { font-style: italic; }
+.encart code { font-family: courier, monospace; color: #5a5a66; word-break: break-word; }
+.encart a { color: #5a5a66; white-space: nowrap; }
+.encart a:hover { color: #ec4141; }
+.encart .note { color: #5a5a66; font-size: 85%; margin: .4em 0 0; }
+.cpctree { border-collapse: collapse; }
+.cpctree td { padding: .15em .4em; vertical-align: top; border-bottom: 1px solid #f0f0f3; }
+.cpctree td.sym { color: #5a5a66; white-space: nowrap; }
+.cpctree td.n { text-align: right; font-weight: bold; font-variant-numeric: tabular-nums; padding-left: 1.5em; }
+.cpctree tr.other td { color: #5a5a66; font-style: italic; }
 .yeargroup { clear: both; }
 .square { display: inline-block; width: 6em; height: 6em; }
 .square_year { float: left; margin-right: 0.3em; margin-bottom: 0.9em; text-align: center; }
@@ -185,6 +217,8 @@ a.cat:hover h2 { color: #ec4141; }
 .cat .thumbs { display: flex; gap: .6em; align-items: flex-end; height: 7em; overflow: hidden; margin-bottom: .8em; }
 .cat .thumbs img { max-height: 7em; max-width: 7em; width: auto; height: auto; }
 .cat h2 { font-size: 1.4em; line-height: 1.1; }
+.cat .cpc { font-family: sans-serif; font-size: 80%; color: #5a5a66; margin: .5em 0 0; }
+.cat .cpc .sym { font-family: courier, monospace; font-weight: bold; color: #979aaa; margin-right: .4em; }
 .cat .notes { font-size: 95%; margin: .4em 0; }
 .cat .sub { font-family: sans-serif; font-size: 80%; color: #979aaa; margin-top: auto; }
 .cat.todo { opacity: .45; }
@@ -194,7 +228,9 @@ a.cat:hover h2 { color: #ec4141; }
 .boite_info h1 { margin: 0; font-size: 2.2em; max-width: 90%; line-height: 98%; }
 .boite_info .patentnumber { font-family: courier, monospace, monospace; font-size: 110%; font-weight: bold;
   color: #bbb; margin-right: 2em; }
-.boite_info .code_cpc { font-family: sans-serif; font-size: 80%; font-weight: normal; color: #979aaa; }
+.boite_info .code_cpc { font-family: sans-serif; font-size: 80%; font-weight: normal; color: #979aaa;
+  margin: .5em 0 0 2px; }
+.code_cpc .sym, .cpctree .sym { font-family: courier, monospace; font-weight: bold; margin-right: .5em; }
 .boite_info h1 { margin-top: .1em; }
 .boite_info .date_line { display: flex; align-items: baseline; gap: 1em; margin-top: .35em; margin-left: 2px; }
 .boite_info .date { font-size: 120%; }
@@ -239,6 +275,87 @@ def thumb(p: dict) -> str:
     return p["figures"][0]["src"] if p["figures"] else p["sheet"]["src"]
 
 
+def cpc_chain(code: str) -> list[dict]:
+    """Nodes from the main group down to `code` (main group first)."""
+    nodes = cpc.scheme(code)
+    chain = []
+    while code in nodes:
+        chain.append(nodes[code])
+        if code.endswith("/00"):  # main group: stop there
+            break
+        code = nodes[code]["parent"]
+    return chain[::-1]
+
+
+def cpc_lines(p: dict) -> str:
+    lines = []
+    for code in p["cpc"]:
+        chain = [n["title"] for n in cpc_chain(code) if n["title"]]
+        lines.append(f"<div><span class='sym'>{esc(code)}</span> {esc(' › '.join(chain))}</div>")
+    lines += [f"<div><span class='sym'>US {esc(c)}</span> old US classification</div>" for c in p["uspc"]]
+    return f"<div class='code_cpc'>{''.join(lines)}</div>" if lines else ""
+
+
+def query_box(cat: dict) -> str:
+    """Encart above the list: 1. the query (CPC code + title keywords), 2. results, 3. per subgroup."""
+    q = cat["query"]
+    link = "https://worldwide.espacenet.com/patent/search?q=" + urllib.parse.quote(q)
+
+    # 1. the query, split into its parts
+    query = []
+    for r in cat["roots"]:
+        nodes = cpc.scheme(r)
+        anc, a = [], nodes[r]["parent"]
+        while a:
+            if nodes[a]["title"]:
+                anc.append(nodes[a])
+            a = nodes[a]["parent"]
+        path = " › ".join(f"<span title='{esc(n['title'])}'>{esc(n['symbol'])}</span>" for n in reversed(anc))
+        query.append(f"<dt>CPC code</dt><dd><span class='sym'>{esc(r)}</span> {esc(nodes[r]['title'])}"
+                     f"<div class='path'>in {path}</div></dd>")
+    words = [w.strip('"') for w in re.findall(r'ti\s*=\s*("[^"]+"|[^\s)]+)', q)]
+    if words:
+        query.append(f"<dt>{'or ' if query else ''}title has</dt><dd>"
+                     + ", ".join(f"<span class='kw'>{esc(w)}</span>" for w in words) + "</dd>")
+    dates = [("before " if op == "<" else "after " if op == ">" else "") + d
+             for op, d in re.findall(r"pd\s*([<>]?=?)\s*(\d+)", q)]
+    if dates:
+        query.append(f"<dt>published</dt><dd>{esc(', '.join(dates))}</dd>")
+    query.append(f"<dt>raw</dt><dd><code>{esc(q)}</code> <a href=\"{link}\">espacenet 🔗</a></dd>")
+
+    # 2. results
+    ctry = " · ".join(f"{c}&nbsp;{n}" for c, n in sorted(cat["countries"].items(), key=lambda kv: -kv[1]))
+    n_figs = sum(len(p["figures"]) for p in cat["patents"])
+    results = (f"<dt>found</dt><dd><b>{cat['total']}</b> patents</dd>"
+               f"<dt>by country</dt><dd>{ctry}</dd>"
+               f"<dt>shown below</dt><dd><b>{len(cat['patents'])}</b> downloaded, {n_figs} figures</dd>")
+
+    # 3. per subgroup
+    rows = []
+    for root in cat["roots"]:
+        nodes = cpc.scheme(root)
+
+        def walk(sym, depth):
+            k = cat["codes"].get(sym, 0)
+            rows.append(f"<tr><td class='sym'>{esc(sym)}</td>"
+                        f"<td style='padding-left:{depth * 1.2 + .4}em'>{esc(nodes[sym]['title'])}</td>"
+                        f"<td class='n'>{k or '–'}</td></tr>")
+            for c in nodes[sym]["children"]:
+                walk(c, depth + 1)
+        walk(root, 0)
+    if rows and cat["unclassified"]:
+        rows.append(f"<tr class='other'><td class='sym'></td><td>no code in this group (found by title)</td>"
+                    f"<td class='n'>{cat['unclassified']}</td></tr>")
+    sub = (f"<section class='wide'><h4>Per subgroup</h4><table class='cpctree'>{''.join(rows)}</table>"
+           "<p class='note'>a patent can carry several codes, so the counts overlap</p></section>") if rows else ""
+
+    return f"""<div class='encart'>
+  <section><h4>Search query</h4><dl>{''.join(query)}</dl></section>
+  <section><h4>Results</h4><dl>{results}</dl></section>
+  {sub}
+</div>"""
+
+
 def list_page(cat: dict) -> str:
     byyear = {}
     for p in cat["patents"]:
@@ -258,11 +375,10 @@ def list_page(cat: dict) -> str:
   <div class='listwrapper'>{boxes}
   </div>
 </div>""")
-    n_figs = sum(len(p["figures"]) for p in cat["patents"])
     return page(cat["name"], f"""
 <a class='back' href="index.html">🡄 all categories</a>
-<div class='pagehead'><h1>{esc(cat["name"])}</h1>
-<div class='sub'>{len(cat["patents"])} of {cat["total"]} patents · {n_figs} figures · {esc(cat["query"])}</div></div>
+<div class='pagehead'><h1>{esc(cat["name"])}</h1></div>
+{query_box(cat)}
 {"".join(groups) or "<div class='error'><span class='unicodeicon'>🙈</span> no drawings downloaded</div>"}""")
 
 
@@ -291,6 +407,7 @@ def patent_page(cat: dict, i: int) -> str:
     <span class='date' title="{p["date"]}">{p["year"]}</span>
     <span class='inventor'>{ocr_span(p["inventor"], p["inventor_ocr"])}</span>
   </div>
+  {cpc_lines(p)}
 </div>
 <div class='boite_view'>
   <div class='figures'>{figs}</div>
@@ -304,6 +421,8 @@ def index_page(cats: dict, built: dict) -> str:
     for slug, c in cats.items():
         b = built.get(slug)
         notes = f"<p class='notes'>{esc(c.get('notes', ''))}</p>"
+        notes = "".join(f"<p class='cpc'><span class='sym'>{esc(r)}</span> {esc(cpc.scheme(r)[r]['title'])}</p>"
+                        for r in cpc.query_codes(c["query"])) + notes
         if b and b["patents"]:
             pats = b["patents"]
             withfig = [p for p in pats if p["figures"]] or pats

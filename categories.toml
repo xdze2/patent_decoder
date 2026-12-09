@@ -6,8 +6,8 @@
 
 [pencil_sharpener]
 name = "Pencil sharpener (taille-crayon)"
-query = "cpc=B43L23 and pd<1940"
-counts = { before_1900 = 326, before_1940 = 1189, date = "2026-12-09" }
+query = '(cpc=B43L23 or ti="pencil sharpener" or ti=Bleistiftspitzer or ti="taille-crayon" or ti="taille crayons") and pd<1940'
+counts = { before_1900 = 326, before_1940 = 1365, date = "2026-12-09" }  # before_1900 counted for the cpc-only query
 status = "downloading"
 notes = "Compact topic, clear evolution of ideas: blade guides, rotary cutters, crank machines, abrasives. Drawings often small and simple."
 

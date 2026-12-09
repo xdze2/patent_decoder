@@ -1,0 +1,13 @@
+[project]
+name = "patents-img"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "onnxruntime>=1.32.0",
+    "pillow>=13.0.0",
+    "pymupdf>=2.2",
+    "python-dotenv>=1.2.4",
+    "rapidocr>=3.10.1",
+    "scipy>=1.18.1",
+]

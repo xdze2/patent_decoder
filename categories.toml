@@ -2,53 +2,54 @@
 # Each [section] name is the slug used on the command line and as the data/<slug>/ folder.
 #   query : EPO OPS CQL query (https://worldwide.espacenet.com/patent/cql-help)
 #   counts: from `uv run search.py <slug> --count` (all countries), as of the date noted
+#           (the query covers up to 1980; search.py splits it into date ranges past 2000 results)
 #   status: idea | candidate | searched | downloading | done | rejected
 
 [pencil_sharpener]
 name = "Pencil sharpener (taille-crayon)"
-query = '(cpc=B43L23 or ti="pencil sharpener" or ti=Bleistiftspitzer or ti="taille-crayon" or ti="taille crayons") and pd<1940'
-counts = { before_1900 = 326, before_1940 = 1365, date = "2026-12-09" }  # before_1900 counted for the cpc-only query
+query = '(cpc=B43L23 or ti="pencil sharpener" or ti=Bleistiftspitzer or ti="taille-crayon" or ti="taille crayons") and pd<1980'
+counts = { before_1900 = 326, before_1940 = 1365, before_1980 = 2195, date = "2026-12-09" }  # before_1900 counted for the cpc-only query
 status = "downloading"
 notes = "Compact topic, clear evolution of ideas: blade guides, rotary cutters, crank machines, abrasives. Drawings often small and simple."
 
 [peeler]
 name = "Household peelers, apple parers (éplucheur, économe)"
-query = "cpc=A47J17 and pd<1940"
-counts = { before_1900 = 262, before_1940 = 1006, date = "2026-12-09" }
+query = "cpc=A47J17 and pd<1980"
+counts = { before_1900 = 262, before_1940 = 1006, before_1980 = 1904, date = "2026-12-09" }
 status = "candidate"
 notes = "Includes 19th-century cast-iron apple parers: rich gear drawings, strong pre-1900 material. May need narrowing to apple parers only."
 
 [stapler]
 name = "Stapler, hand/desk (agrafeuse)"
-query = "cpc=B25C5 and pd<1940"
-counts = { before_1900 = 109, before_1940 = 686, date = "2026-12-09" }
+query = "cpc=B25C5 and pd<1980"
+counts = { before_1900 = 109, before_1940 = 686, before_1980 = 1945, date = "2026-12-09" }
 status = "candidate"
 notes = "Mostly after 1900; office staplers really take off 1900-1930."
 
 [stapling_machine]
 name = "Stapling machines"
-query = "cpc=B27F7 and pd<1940"
-counts = { before_1900 = 341, before_1940 = 1163, date = "2026-12-09" }
+query = "cpc=B27F7 and pd<1980"
+counts = { before_1900 = 341, before_1940 = 1163, before_1980 = 2133, date = "2026-12-09" }
 status = "candidate"
 notes = "Mostly industrial (box stitching, wire stapling): mechanical drawings, less familiar objects."
 
 [coffee_mill]
 name = "Coffee / spice mills"
-query = "cpc=A47J42 and pd<1940"
-counts = { before_1900 = 44, before_1940 = 430, date = "2026-12-09" }
+query = "cpc=A47J42 and pd<1980"
+counts = { before_1900 = 44, before_1940 = 430, before_1980 = 1307, date = "2026-12-09" }
 status = "candidate"
 notes = "Mostly after 1900."
 
 [egg_beater]
 name = "Egg beaters / whisks"
-query = "cpc=A47J43/10 and pd<1940"
-counts = { before_1900 = 4, before_1940 = 15, date = "2026-12-09" }
+query = "cpc=A47J43/10 and pd<1980"
+counts = { before_1900 = 4, before_1940 = 15, before_1980 = 35, date = "2026-12-09" }
 status = "idea"
 notes = "Count suspiciously low: the CPC code is probably wrong, the right subgroup still needs finding."
 
 [cooking_vessel]
 name = "Cooking vessels"
-query = "cpc=A47J27 and pd<1940"
-counts = { before_1900 = 826, before_1940 = 3516, date = "2026-12-09" }
+query = "cpc=A47J27 and pd<1980"
+counts = { before_1900 = 826, before_1940 = 3516, before_1980 = 6729, date = "2026-12-09" }
 status = "rejected"
 notes = "Too broad; would need narrowing to one sub-topic (pressure cookers, steamers...)."

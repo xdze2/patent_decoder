@@ -1,6 +1,8 @@
 """Extract the figures (and the header text) from the cached drawing pages.
 
-usage: uv run extract.py <category> [--only ID ...] [--debug]
+usage: uv run extract.py <category> [--only ID ...] [--debug] [--force]
+       uv run extract.py <category> --restat     re-measure the saved crops (no OCR) after
+                                                 changing junk()
 
 Pipeline, per drawing page (CPU only):
   1. render the page in grayscale (work resolution: 150 dpi)
@@ -13,6 +15,9 @@ Pipeline, per drawing page (CPU only):
      strokes of one figure merge, then connected components = figure candidates
   4. each caption is given to the nearest candidate; candidates are cropped from a
      high-resolution render, with the ink of other candidates erased
+  5. each crop is measured (ink, biggest stroke, share of ink inside OCR text) and the
+     empty ones are flagged "junk": specks, rules, stray "Fig. 1" captions, stamps...
+     They stay in the cache; the site leaves them out.
 
 Outputs (shared cache, re-runs skip what exists):
   data/cache/extract/<id>.json      header, figures (label, bbox), OCR lines
@@ -319,6 +324,45 @@ def build_figures(blobs: dict, lab: np.ndarray, lines: list[dict]) -> tuple[np.n
     return fig_img, figs
 
 
+# ---------------------------------------------------------------- junk figures
+
+def text_mask(lines: list[dict], size) -> np.ndarray:
+    w, h = size
+    m = np.zeros((h, w), bool)
+    for ln in lines:
+        x0, y0, x1, y1 = ln["bbox"]
+        m[max(y0 - 4, 0) : y1 + 4, max(x0 - 4, 0) : x1 + 4] = True
+    return m
+
+
+def figure_stats(crop: np.ndarray, k: float, origin: tuple[int, int], texts: np.ndarray) -> dict:
+    """Measure a saved crop, back at WORK_DPI: ink pixels, ink of the biggest connected
+    stroke, share of the ink inside OCR text boxes (origin: crop corner, work px)."""
+    im = Image.fromarray(crop)
+    im = im.resize((max(round(im.width / k), 1), max(round(im.height / k), 1)))
+    ink = np.asarray(im) < INK
+    lab, n = ndimage.label(ink)
+    ys, xs = np.nonzero(ink)
+    h, w = texts.shape
+    inside = texts[np.clip(ys + origin[1], 0, h - 1), np.clip(xs + origin[0], 0, w - 1)].mean() if len(xs) else 0
+    return {"ink": int(len(xs)), "stroke": int(np.bincount(lab.ravel())[1:].max()) if n else 0,
+            "text": round(float(inside), 2)}
+
+
+def junk(f: dict) -> str | None:
+    """Why a figure is not a drawing, or None. Tuned by eye on ~10k crops."""
+    x0, y0, x1, y1 = f["bbox"]
+    if f["ink"] < 300:
+        return "empty"  # specks, a dash, a lone reference number
+    if f["stroke"] < 100 or f["stroke"] < 150 and f["ink"] < 1000:
+        return "dust"  # dot-matrix stamps, halftone smears, scattered numbers
+    if min(x1 - x0, y1 - y0) < 12:
+        return "rule"
+    if f["text"] > 0.9 and f["ink"] < 2500:
+        return "text"  # a caption or a word read by OCR, not a drawing
+    return None
+
+
 # ---------------------------------------------------------------- main
 
 def process(pid: str, debug: bool = False) -> dict:
@@ -335,6 +379,7 @@ def process(pid: str, debug: bool = False) -> dict:
     lab_hi, fig_hi = up(lab), up(fig_img)
     (FIGS / pid).mkdir(exist_ok=True)
 
+    texts = text_mask(lines, img.shape[::-1])
     figures, n_unk = [], 0
     kept = [(i, f) for i, f in enumerate(figs, 1) if f["bbox"]]
     for i, f in sorted(kept, key=lambda t: (t[1]["bbox"][1], t[1]["bbox"][0])):
@@ -351,7 +396,8 @@ def process(pid: str, debug: bool = False) -> dict:
         crop[~mine] = 255
         name = f"{pid}/fig{f['label']}.png"
         Image.fromarray(crop).save(FIGS / name)
-        figures.append(f | {"file": name})
+        f = f | {"file": name} | figure_stats(crop, k, (round(x0 / k), round(y0 / k)), texts)
+        figures.append(f | {"junk": junk(f)})
 
     result = {"id": pid, "work_dpi": WORK_DPI, "size": list(img.shape[::-1]), "header": parse_header(lines),
               "figures": figures, "ocr": lines}
@@ -381,6 +427,7 @@ def main():
     ap.add_argument("--only", nargs="*", help="patent ids to (re)process")
     ap.add_argument("--debug", action="store_true", help="write annotated pages to data/cache/debug/")
     ap.add_argument("--force", action="store_true", help="re-extract even if already done")
+    ap.add_argument("--restat", action="store_true", help="only re-measure the saved figure crops")
     args = ap.parse_args()
 
     cat = category(args.category)
@@ -389,6 +436,8 @@ def main():
         d.mkdir(parents=True, exist_ok=True)
 
     ids = args.only or list(index)
+    if args.restat:
+        return restat([pid for pid in ids if (EXTRACT / f"{pid}.json").exists()])
     for i, pid in enumerate(ids, 1):
         if not args.force and not args.only and (EXTRACT / f"{pid}.json").exists():
             continue
@@ -396,6 +445,23 @@ def main():
         h = r["header"]
         figs = ", ".join(f["label"] for f in r["figures"])
         print(f"[{i}/{len(ids)}] {pid}: {h.get('inventor', '?')} | {h.get('title', '?')} | figs: {figs}")
+
+
+def restat(ids: list[str]):
+    from collections import Counter
+    reasons = Counter()
+    for pid in ids:
+        r = json.loads((EXTRACT / f"{pid}.json").read_text())
+        texts = text_mask(r["ocr"], r["size"])
+        for f in r["figures"]:
+            crop = np.asarray(Image.open(FIGS / f["file"]).convert("L"))
+            x0, y0, x1, y1 = f["bbox"]
+            k = crop.shape[1] / (min(x1 + 6, r["size"][0]) - max(x0 - 6, 0))
+            f |= figure_stats(crop, k, (max(x0 - 6, 0), max(y0 - 6, 0)), texts)
+            f["junk"] = junk(f)
+            reasons[f["junk"]] += 1
+        (EXTRACT / f"{pid}.json").write_text(json.dumps(r, indent=1, ensure_ascii=False))
+    print(f"{len(ids)} patents; figures: " + ", ".join(f"{k or 'ok'} {v}" for k, v in reasons.most_common()))
 
 
 if __name__ == "__main__":

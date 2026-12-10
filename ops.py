@@ -31,6 +31,7 @@ class OpsClient:
         self.token_time = 0
         self.wait = 1.0  # seconds between requests, adjusted from headers
         self.last = 0.0
+        self.last_response = None  # for quota_used()
 
     def _auth(self):
         r = self.http.post(
@@ -64,6 +65,7 @@ class OpsClient:
             headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"} | kwargs.pop("headers", {})
             r = self.http.get(f"{OPS}/rest-services/{path}", headers=headers, **kwargs)
             self.last = time.time()
+            self.last_response = r
             self._update_throttle(r.headers)
 
             if r.status_code in (200, 404):

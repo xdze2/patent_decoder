@@ -5,7 +5,7 @@ from pathlib import Path
 
 DATA = Path("data")
 CACHE = DATA / "cache"  # shared by all categories: a patent is downloaded once
-INQ, PDF, THUMB = CACHE / "inquiry", CACHE / "pdf", CACHE / "thumb"
+INQ, PDF, THUMB, TEXT = CACHE / "inquiry", CACHE / "pdf", CACHE / "thumb", CACHE / "text"
 
 
 def load_categories() -> dict:

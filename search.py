@@ -1,12 +1,13 @@
 """Search EPO OPS for the patents of a category and save the list to data/<category>/search.json.
 
-usage: uv run search.py <category>            full search (max 2000 results)
+usage: uv run search.py <category>            full search (split into date ranges past 2000 results)
        uv run search.py <category> --count    only print the number of results (1 cheap request)
        uv run search.py --list                show the categories from categories.toml
 """
 
 import argparse
 import json
+from datetime import date
 
 from config import category, load_categories
 from ops import OpsClient, as_list
@@ -52,9 +53,13 @@ def count(ops: OpsClient, query: str) -> int:
     return 0 if r.status_code == 404 else int(r.json()["ops:world-patent-data"]["ops:biblio-search"]["@total-result-count"])
 
 
-def search(ops: OpsClient, query: str) -> list[dict]:
+MAX_RESULTS = 2000  # OPS returns at most the first 2000 results of a query
+
+
+def fetch_all(ops: OpsClient, query: str) -> list[dict]:
+    """All results of a query that has at most MAX_RESULTS of them, 100 per request."""
     results, start, total = [], 1, None
-    while total is None or start <= min(total, 2000):
+    while total is None or start <= min(total, MAX_RESULTS):
         r = ops.get("published-data/search/biblio", params={"q": query}, headers={"X-OPS-Range": f"{start}-{start + 99}"})
         if r.status_code == 404:
             return []
@@ -62,11 +67,27 @@ def search(ops: OpsClient, query: str) -> list[dict]:
         total = int(sr["@total-result-count"])
         for d in as_list(sr["ops:search-result"]["exchange-documents"]):
             results.append(parse(d["exchange-document"]))
-        print(f"fetched {len(results)}/{total}")
+        print(f"  fetched {len(results)}/{total}")
         start += 100
-    if total > 2000:
-        print(f"WARNING: {total} results, OPS only returns the first 2000: narrow the query")
-    return sorted(results, key=lambda p: p["date"])
+    if total > MAX_RESULTS:
+        print(f"WARNING: {total} results for {query}, OPS only returns the first {MAX_RESULTS}")
+    return results
+
+
+def search(ops: OpsClient, query: str, lo: int = 1700, hi: int = date.today().year) -> list[dict]:
+    """All results, splitting the query into publication-year ranges while it has too many.
+
+    (Ranges are written `pd within "lo hi"`: OPS answers `pd>=lo and pd<hi` with HTTP 413.)
+    """
+    q = f'({query}) and pd within "{lo} {hi}"'
+    n = count(ops, q)
+    print(f"{lo}-{hi}: {n} results")
+    if n == 0:
+        return []
+    if n > MAX_RESULTS and hi > lo:
+        mid = (lo + hi) // 2
+        return search(ops, query, lo, mid) + search(ops, query, mid + 1, hi)
+    return fetch_all(ops, q)
 
 
 def main():
@@ -87,7 +108,13 @@ def main():
         print(f"{cat['slug']}: {count(ops, cat['query'])} results for {cat['query']}")
         return
 
-    results = search(ops, cat["query"])
+    total = count(ops, cat["query"])
+    print(f"{total} results for {cat['query']}")
+    if total <= MAX_RESULTS:
+        results = fetch_all(ops, cat["query"])
+    else:
+        results = search(ops, cat["query"])
+    results = sorted({p["id"]: p for p in results}.values(), key=lambda p: p["date"])
     cat["dir"].mkdir(parents=True, exist_ok=True)
     out = cat["dir"] / "search.json"
     out.write_text(json.dumps(results, indent=1, ensure_ascii=False))

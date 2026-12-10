@@ -61,6 +61,7 @@ async function categoryPage() {
     <a class='back' href="index.html">🡄 all categories</a>
     <div class='pagehead'><h1>${esc(cat.name)}</h1></div>
     ${queryBox(cat)}
+    ${timeline(cat)}
     <div id='filter'></div>
     <div id='list'></div>`;
 
@@ -85,16 +86,17 @@ async function categoryPage() {
       const r = rows.find(r => r.symbol === sub);
       label = `<span class='sym'>${esc(sub)}</span> ${esc(r?.title)}${codes.size > 1 ? ' <i>and its subgroups</i>' : ''}`;
     }
-    $$('.cpctree tr[data-sub]').forEach(tr => tr.classList.toggle('selected', tr.dataset.sub === sub));
+    markStream(sub);
+    const lane = (cat.lanes || []).find(l => l.sub === sub);
     $('#filter').innerHTML = sub ? `<div class='filter'><b>${pats.length}</b> of ${cat.patents.length} patents in ${label}
-      <a href='#' class='clear'>✕ show all</a></div>` : '';
+      <a href='#' class='clear'>✕ show all</a>${lane ? earliest(lane, slug) : ''}</div>` : '';
     $('#list').innerHTML = patentList(pats, slug);
     const url = new URL(location);
     sub ? url.searchParams.set('sub', sub) : url.searchParams.delete('sub');
     history.replaceState(null, '', url);
   };
-  $('.encart').addEventListener('click', e => {
-    const tr = e.target.closest('tr[data-sub]');
+  $('#app').addEventListener('click', e => {
+    const tr = e.target.closest('.encart tr[data-sub], .timeline [data-sub]');
     if (!tr) return;
     const cur = new URLSearchParams(location.search).get('sub');
     show(tr.dataset.sub === cur ? null : tr.dataset.sub);
@@ -103,6 +105,131 @@ async function categoryPage() {
     if (e.target.closest('.clear')) { e.preventDefault(); show(null); }
   });
   show(params.get('sub'));
+  drawStream(cat);
+  let resizing;
+  addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => drawStream(cat), 150); });
+}
+
+// Sorted streamgraph: one band per branch of the query's CPC codes (lanes, from build_site.py),
+// thickness = patents found per 5 years (all the search results, not only the downloaded). At each
+// time step the bands are re-stacked by size, the biggest at the bottom, around a centred baseline,
+// so the bands cross where one method overtakes another. The 3 biggest lanes get the categorical
+// hues (a sorted stack makes any two bands neighbours: 3 is the all-pairs-safe count), inks of old
+// printed patents: oxblood, Prussian blue, ochre (validated: dataviz validate_palette.js --pairs all);
+// the others alternate two paper greys. The legend and the tooltip name the bands.
+const STREAM_BIN = 5, STREAM_H = 230;
+const SERIES = ['#9b3b34', '#2d65a0', '#c19a4b'], GREYS = ['#d9d1c4', '#e9e3d8'];
+
+function timeline(cat) {
+  const lanes = cat.lanes || [];
+  if (!lanes.length) return '';
+  const colors = laneColors(lanes);
+  const keys = lanes.map((l, i) => `<span class='tlkey' data-sub='${esc(l.sub)}' title='${esc(l.sub === 'none' ? l.title : l.sub + ' ' + l.title)}'>
+      <i style='background:${colors[i]}'></i>${esc(l.name)} <small>${l.first[0]?.year ?? ''} · ${l.n}</small></span>`);
+  return `<section class='timeline'><h4>Timeline</h4>
+    <div class='stream'></div>
+    <div class='tllegend'>${keys.join('')}</div>
+    <p class='note'>patents found per 5 years, stacked biggest at the bottom: bands cross where one kind overtakes another ·
+      legend: first year · patents found · a patent can be in several bands · click a band for its earliest patents</p>
+    <div class='tltip' hidden></div></section>`;
+}
+
+function laneColors(lanes) {
+  const rank = lanes.map((l, i) => i).sort((a, b) => lanes[b].n - lanes[a].n);
+  const out = [];
+  let g = 0;
+  lanes.forEach((l, i) => {
+    const r = rank.indexOf(i);
+    out[i] = r < SERIES.length && l.sub !== 'none' ? SERIES[r] : GREYS[g++ % 2];
+  });
+  return out;
+}
+
+function drawStream(cat) {
+  const box = $('.stream');
+  if (!box) return;
+  const lanes = cat.lanes, colors = laneColors(lanes);
+  const years = lanes.flatMap(l => Object.keys(l.years).map(Number));
+  const lo = Math.floor(Math.min(...years) / STREAM_BIN) * STREAM_BIN, hi = Math.max(...years);
+  const nb = Math.floor((hi - lo) / STREAM_BIN) + 1;
+  const v = lanes.map(l => {
+    const c = new Array(nb).fill(0);
+    for (const [y, n] of Object.entries(l.years)) c[Math.floor((y - lo) / STREAM_BIN)] += n;
+    return c;
+  });
+  const W = box.clientWidth, H = STREAM_H, AX = 18, bw = W / nb, mid = H / 2;
+  const totals = [...Array(nb).keys()].map(j => v.reduce((s, c) => s + c[j], 0));
+  const k = (H - 8) / Math.max(...totals);
+
+  // y0/y1 (screen) of every lane at every bin: sorted, biggest at the bottom, centred
+  const top = lanes.map(() => []), bot = lanes.map(() => []);
+  for (let j = 0; j < nb; j++) {
+    const order = lanes.map((l, i) => i).sort((a, b) => v[b][j] - v[a][j] || a - b);
+    let y = mid + totals[j] * k / 2;
+    for (const i of order) {
+      bot[i][j] = y;
+      y -= v[i][j] * k;
+      top[i][j] = y;
+    }
+  }
+  const xs = [...Array(nb).keys()].map(j => (j + .5) * bw);
+  const pts = (ys) => [[0, ys[0]], ...xs.map((x, j) => [x, ys[j]]), [W, ys[nb - 1]]];
+  const curve = (ps) => ps.map(([x, y], n) => {
+    if (n === 0) return `M${x.toFixed(1)},${y.toFixed(1)}`;
+    const [px, py] = ps[n - 1], cx = ((px + x) / 2).toFixed(1);
+    return `C${cx},${py.toFixed(1)} ${cx},${y.toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join('');
+  const bands = lanes.map((l, i) => {
+    const up = pts(top[i]), down = pts(bot[i]).reverse();
+    const d = curve(up) + 'L' + curve(down).slice(1) + 'Z';
+    return `<path class='band' data-sub='${esc(l.sub)}' data-i='${i}' d='${d}' fill='${colors[i]}'/>`;
+  });
+
+  const ticks = [];
+  for (let y = Math.ceil(lo / 20) * 20; y <= hi + STREAM_BIN; y += 20) {
+    const x = (y - lo) / STREAM_BIN * bw;
+    ticks.push(`<line x1='${x}' x2='${x}' y1='0' y2='${H + 4}'/><text x='${x}' y='${H + AX - 2}'>${y}</text>`);
+  }
+  box.innerHTML = `<svg width='${W}' height='${H + AX}' viewBox='0 0 ${W} ${H + AX}'>
+    <g class='grid'>${ticks.join('')}</g><g class='bands'>${bands.join('')}</g>
+    <line class='cross' y1='0' y2='${H}' hidden/></svg>`;
+
+  // crosshair + tooltip: the 5 years under the pointer, every lane present, the hovered one in bold
+  const svg = $('svg', box), tip = $('.tltip'), cross = $('.cross', svg);
+  svg.addEventListener('mousemove', e => {
+    const r = svg.getBoundingClientRect(), mx = e.clientX - r.left;
+    const j = Math.min(nb - 1, Math.max(0, Math.floor(mx / bw)));
+    const hov = e.target.closest('.band')?.dataset.i;
+    const rows = lanes.map((l, i) => [i, v[i][j]]).filter(([, n]) => n).sort((a, b) => b[1] - a[1])
+      .map(([i, n]) => `<div class='${String(i) === hov ? 'hov' : ''}'><i style='background:${colors[i]}'></i>${esc(lanes[i].name)}<b>${n}</b></div>`);
+    tip.innerHTML = `<div class='th'>${lo + j * STREAM_BIN}–${lo + j * STREAM_BIN + STREAM_BIN - 1} · ${totals[j]} patents</div>${rows.join('')}`;
+    tip.hidden = false;
+    const sec = tip.parentElement.getBoundingClientRect();
+    const left = r.left - sec.left + xs[j];
+    tip.style.left = `${left + 14}px`;
+    tip.style.top = `${r.top - sec.top + 6}px`;
+    tip.classList.toggle('flip', left > sec.width - 260);
+    cross.setAttribute('x1', xs[j]); cross.setAttribute('x2', xs[j]); cross.hidden = false;
+  });
+  svg.addEventListener('mouseleave', () => { tip.hidden = true; cross.hidden = true; });
+  markStream(new URLSearchParams(location.search).get('sub'));
+}
+
+function markStream(sub) {
+  const svg = $('.stream svg');
+  if (!svg) return;
+  svg.classList.toggle('has-sel', !!$(`.band[data-sub="${CSS.escape(sub || '')}"]`, svg));
+  $$('[data-sub]').forEach(e => e.classList.toggle('selected', e.dataset.sub === sub));
+}
+
+function earliest(lane, slug) {
+  const item = p => {
+    const href = p.shown ? `patent.html?id=${esc(p.id)}&c=${esc(slug)}`
+      : `https://worldwide.espacenet.com/patent/search?q=pn%3D${esc(p.id)}`;
+    return `<li><span class='y'>${p.year}</span> <a href="${href}">${esc(p.title)}</a>${p.shown ? '' : ' 🔗'}
+      <span class='who'>${esc(p.who)}${p.who ? ', ' : ''}${esc(p.country)}</span></li>`;
+  };
+  return `<div class='earliest'>earliest:<ul>${lane.first.map(item).join('')}</ul></div>`;
 }
 
 function patentList(patents, slug) {
@@ -198,6 +325,10 @@ async function patentPage() {
   const classes = p.classes.map(c => `<div><span class='sym'>${esc(c.code)}</span> ${esc(c.chain.join(' › '))}</div>`)
     .concat(p.uspc.map(c => `<div><span class='sym'>US ${esc(c)}</span> old US classification</div>`));
 
+  // why / what, as the patent states it ("The object of this invention is to ...")
+  const pp = t?.purpose || {};
+  const purpose = pp.why || pp.what ? `<div class='purpose'>${pp.why ? `<p><span class='k'>why</span> ${esc(pp.why)}</p>` : ''}
+    ${pp.what && !t?.abridgment ? `<p><span class='k'>what</span> ${esc(pp.what)}</p>` : ''}</div>` : '';
   const abridg = t?.abridgment ? `<p class='abridgment' title='abridgment, by the British Patent Office'>
     ${t.abridgment.subject ? `<span class='subject'>${esc(t.abridgment.subject)}.</span> ` : ''}${t.abridgment.html}</p>` : '';
 
@@ -221,7 +352,9 @@ async function patentPage() {
       <div class="date_line">
         <span class='date' title="${esc(p.date)}">${p.year ?? ''}</span>
         <span class='inventor'>${ocrSpan(p.inventor, p.inventor_ocr)}</span>
+        ${p.applicant ? `<span class='applicant'>for ${esc(p.applicant)}</span>` : ''}
       </div>
+      ${purpose}
       ${classes.length ? `<div class='code_cpc'>${classes.join('')}</div>` : ''}
       ${abridg}
     </div>

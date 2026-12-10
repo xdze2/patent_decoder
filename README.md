@@ -32,6 +32,7 @@ uv run search.py pencil_sharpener --count   # count the results (one cheap reque
 uv run search.py pencil_sharpener           # -> data/pencil_sharpener/search.json
 uv run fetch.py pencil_sharpener -n 200    # download drawing pages + texts (resumable)
 uv run fetch.py pencil_sharpener --since 1940   # ... only for some years
+uv run fetch.py coffee_maker --random 30    # a random sample, to judge a category first
 uv run extract.py pencil_sharpener          # OCR + cut out the figures (CPU only)
 uv run build_site.py                        # -> site/ (images + JSON)
 python -m http.server -d site               # then open http://localhost:8000

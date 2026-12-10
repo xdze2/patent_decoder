@@ -25,6 +25,16 @@ def parse(doc: dict) -> dict:
     inventors = as_list(bib.get("parties", {}).get("inventors", {}).get("inventor", []))
     names = [i["inventor-name"]["name"]["$"] for i in inventors if i.get("@data-format") == "original"]
     names = names or [i["inventor-name"]["name"]["$"] for i in inventors]
+    applicants = as_list(bib.get("parties", {}).get("applicants", {}).get("applicant", []))
+    appl = [a["applicant-name"]["name"]["$"] for a in applicants if a.get("@data-format") == "original"]
+    appl = appl or [a["applicant-name"]["name"]["$"] for a in applicants]
+
+    cites = []  # patents this one cites (rare before the 1940s), as docdb ids like US1234567A
+    for c in as_list(bib.get("references-cited", {}).get("citation", [])):
+        for d in as_list(c.get("patcit", {}).get("document-id", [])):
+            if d.get("@document-id-type") == "docdb":
+                cid = d["country"]["$"] + d["doc-number"]["$"] + d.get("kind", {}).get("$", "")
+                cites += [cid] if cid not in cites else []
 
     cpc, uspc = [], []
     for c in as_list(bib.get("patent-classifications", {}).get("patent-classification", [])):
@@ -43,6 +53,8 @@ def parse(doc: dict) -> dict:
         "date": docdb.get("date", {}).get("$", ""),
         "title": title,
         "inventors": names,
+        "applicants": [a for a in appl if a not in names],  # often the inventors again: only the others
+        "cites": cites,
         "cpc": cpc,
         "uspc": uspc,
     }

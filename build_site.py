@@ -170,6 +170,8 @@ def patent_record(p: dict) -> dict | None:
         "title_ocr": title_ocr,
         "inventor": inventor or "Unknown inventor",
         "inventor_ocr": inventor_ocr,
+        "applicant": ", ".join(clean_name(n) for n in p.get("applicants", [])),
+        "cites": p.get("cites", []),
         "figures": figures,
         "thumb": thumb,
         "sheet": {"src": f"img/{pid}/sheet.png", "w": sw, "h": sh,
@@ -230,7 +232,8 @@ def text_record(pid: str, ext: dict, figures: list[dict]) -> dict | None:
         a = ptext.abridgment(t["abstract"]["text"])
         if a["text"]:
             abridg = {"subject": a["subject"], "html": ptext.markup(a["text"], labels, parts)}
-    return {"abridgment": abridg, "claims": sec("claims"), "description": sec("description"),
+    desc, claims = (t.get(k, {}) or {} for k in ("description", "claims"))
+    return {"abridgment": abridg, "purpose": ptext.purpose(desc.get("text"), claims.get("text")), "claims": sec("claims"), "description": sec("description"),
             "parts": [{"ref": r, "name": n, "seen": any(x == r for x, _ in signs)} for r, n in parts.items()],
             "sheet_marks": sheet_marks}
 
@@ -257,6 +260,69 @@ def cpc_chain(code: str) -> list[dict]:
     return chain[::-1]
 
 
+def short_title(t: str, cap: int = 48) -> str:
+    """'Coffee-making apparatus with rising pipes, e.g. ...' -> 'Coffee-making apparatus with rising pipes'"""
+    t = re.split(r",|;| i\.e\.| e\.g\.| \(", t)[0].strip()
+    return t if len(t) <= cap else t[:cap].rsplit(" ", 1)[0] + "…"
+
+
+def brief(p: dict, shown: set[str]) -> dict:
+    """A patent of search.json, for the timeline's 'earliest' lists."""
+    return {"id": p["id"], "year": int(p["date"][:4]), "country": p["country"],
+            "title": clean_title(p.get("title", "")) or "Untitled",
+            "who": ", ".join(clean_name(n) for n in (p.get("applicants") or p.get("inventors") or [])[:2]),
+            "shown": p["id"] in shown}
+
+
+def lanes(cat: dict, search: list[dict], roots: list[str], shown: set[str]) -> list[dict]:
+    """The timeline rows: one per branch of the query's CPC codes (the children of the code when
+    there is only one, else the codes themselves), plus the patents found by title only.
+
+    Each lane: {sub, name, title, n, years: {year: n}, first: [a few earliest patents]}.
+    A patent with codes in several branches is in each of them. `sub` is the CPC code the
+    category page filters on (the lane and everything below it).
+    """
+    names = cat.get("lanes", {})
+    tops = {}  # lane code -> its CPC node
+    for r in roots:
+        nodes = cpc.scheme(r)
+        kids = nodes[r]["children"] if len(roots) == 1 else []
+        for k in [r, *kids]:
+            tops[k] = nodes[k]
+    owner = {}  # any code in the scheme -> its lane
+    for r in roots:
+        nodes = cpc.scheme(r)
+        for c in nodes:
+            a = c
+            while a and a not in tops:
+                a = nodes[a]["parent"]
+            if a:
+                owner[c] = a
+
+    members = {k: [] for k in tops} | {"none": []}
+    for p in search:
+        if not p.get("date"):
+            continue
+        ls = {owner[c] for c in p.get("cpc", []) if c in owner} or {"none"}
+        for lane in ls:
+            members[lane].append(p)
+
+    out = []
+    for k, ps in members.items():
+        if not ps:
+            continue
+        ps.sort(key=lambda p: p["date"])
+        title = tops[k]["title"] if k in tops else "No code in this group: found by its title"
+        name = names.get(k) or ("found by title" if k == "none" else short_title(title))
+        if k in tops and len(roots) == 1 and k == roots[0]:
+            name = names.get(k) or "classified in the group itself"
+        out.append({"sub": k, "name": name, "title": title, "n": len(ps),
+                    "years": Counter(int(p["date"][:4]) for p in ps),
+                    "first": [brief(p, shown) for p in ps[:3]]})
+    out.sort(key=lambda lane: (lane["sub"] == "none", min(lane["years"])))
+    return out
+
+
 def load_category(slug: str, cat: dict) -> dict | None:
     d = Path("data") / slug
     if not (d / "drawings.json").exists():
@@ -271,6 +337,7 @@ def load_category(slug: str, cat: dict) -> dict | None:
     return {"slug": slug, "name": cat["name"], "roots": roots, "codes": codes,
             "unclassified": sum(1 for p in search if not in_scheme & set(p.get("cpc", []))), "notes": cat.get("notes", ""), "query": cat["query"],
             "total": len(search), "patents": patents,
+            "lanes": lanes(cat, search, roots, {p["id"] for p in patents}),
             "countries": Counter(p["country"] for p in search)}
 
 
@@ -278,7 +345,7 @@ def load_category(slug: str, cat: dict) -> dict | None:
 
 def light(p: dict) -> dict:
     """What the category page needs about a patent."""
-    keys = ("id", "country", "date", "year", "title", "title_ocr", "inventor", "inventor_ocr", "thumb")
+    keys = ("id", "country", "date", "year", "title", "title_ocr", "inventor", "inventor_ocr", "applicant", "thumb")
     return {k: p[k] for k in keys} | {"has_text": bool(p["text"]), "cpc": p["cpc"]}
 
 
@@ -316,7 +383,7 @@ def query_box(cat: dict) -> dict:
 def category_json(cat: dict) -> dict:
     return {"slug": cat["slug"], "name": cat["name"], "notes": cat["notes"], "total": cat["total"],
             "n_figures": sum(len(p["figures"]) for p in cat["patents"]),
-            "query": query_box(cat), "patents": [light(p) for p in cat["patents"]]}
+            "query": query_box(cat), "lanes": cat["lanes"], "patents": [light(p) for p in cat["patents"]]}
 
 
 def card(slug: str, c: dict, built: dict | None) -> dict:

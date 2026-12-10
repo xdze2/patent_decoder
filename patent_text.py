@@ -3,6 +3,8 @@
     legends(description)          -> {"1": "a front elevation", ...}   from "Fig. 1 is a front elevation"
     parts(texts, sheet_labels)    -> {"6": "toothed ring", ...}       from "the toothed ring 6"
     abridgment(abstract)          -> {"subject", "text"}               GB abridgments: "28,438. Spiegel, L. Dec. 27. Pencil-sharpeners.- The ..."
+    purpose(description, claims)  -> {"why", "what"}                   "The object of this invention is to provide ...",
+                                                                       "This invention relates to ...", "Die Erfindung betrifft ..."
     paragraphs(text)              -> cleaned paragraphs
     markup(paragraph, figs, refs) -> escaped HTML with <a class=figref> and <span class=ref> around mentions
 
@@ -139,6 +141,50 @@ def abridgment(text: str) -> dict:
     t = re.sub(rf"^[\d,]+\.\s.*?\b{MONTH}\s*\d{{1,2}}(?:,\s*\d{{4}})?\.\s*", "", t, count=1)
     m = re.match(r"(.{3,120}?)\s?\.\s?[-–—]\s?(.*)", t)
     return {"subject": m.group(1).strip(), "text": m.group(2).strip()} if m else {"subject": "", "text": t}
+
+
+# ---------------------------------------------------------------- purpose
+
+# "why": the aim the inventor states; "what": the field / kind of device it is about
+_INV = (r"(?:(?:this|the|my|our|the present|the said|the instant)\s+(?:improved\s+)?invention|l'invention|cette invention"
+        r"|la présente invention|(?:die\s+(?:vorliegende\s+)?)?Erfindung)")
+WHY = re.compile(
+    r"(?:\b(?:an?|the|one|another|further|other|main|principal|chief|primary|general|important|special)\s+)*"
+    r"(?:objects?|purposes?|aims?)\s+of\s+" + _INV + r"\s+(?:is|are|being)\s+(?:to|the)\b"
+    r"|\b(?:I|we|it is|my|our)\s+(?:have|has)?\s*(?:as|for)\s+(?:its|my|our)\s+(?:main\s+|principal\s+|primary\s+)?object"
+    r"|" + _INV + r"\s+(?:has|have)\s+for\s+(?:its|their|it)\s+(?:main\s+|principal\s+|primary\s+|chief\s+)?objects?"
+    r"|" + _INV + r"\s+a\s+(?:principalement\s+|notamment\s+|aussi\s+)?pour\s+but"
+    r"|" + _INV + r"\s+(?:bezweckt|hat\s+(?:sich\s+)?(?:zum\s+Zweck|zur\s+Aufgabe|die\s+Aufgabe))"
+    r"|\bDer\s+Erfindung\s+liegt\s+die\s+Aufgabe\s+zugrunde"
+    r"|\bZweck\s+der\s+Erfindung\s+ist"
+    r"|\ble\s+but\s+de\s+(?:l'|la\s+présente\s+|cette\s+)invention\s+est", re.I)
+WHAT = re.compile(
+    _INV + r"\s+(?:relates?|has\s+(?:particular\s+)?reference|pertains|is\s+concerned|consists|has\s+relation)\s+(?:to|in|with)\b"
+    r"|" + _INV + r"\s+(?:concerne|se\s+rapporte|est\s+relative|a\s+(?:principalement\s+)?pour\s+objet)"
+    r"|" + _INV + r"\s+(?:betrifft|bezieht\s+sich)", re.I)
+
+
+def _sentence(text: str, start: int, cap: int = 320) -> str:
+    """The sentence starting at `start`, OCR breaks undone, cut to about `cap` characters."""
+    t = re.sub(r"\[\d{4}\]\s*", " ", text[start:start + cap * 3])  # FR/US paragraph numbers
+    t = re.sub(r"(\w)-\s+(\w)", r"\1\2", t)  # "appa- reil"
+    t = re.sub(r"\s+", " ", t)
+    end = re.search(r"(?<!\bFig)(?<!\bNo)(?<!\bcf)\.(?:\s|$)|;|:\s|\n", t)
+    t = t[:end.start()] if end else t
+    if len(t) > cap:
+        t = t[:cap].rsplit(" ", 1)[0] + " …"
+    t = t.strip()
+    return t[0].upper() + t[1:] if t else t
+
+
+def purpose(*texts: str | None) -> dict:
+    """{"why", "what"}: the first statement of each kind in the texts (description, then claims); "" if none."""
+    out = {"why": "", "what": ""}
+    for text in filter(None, texts):
+        for k, pat in (("why", WHY), ("what", WHAT)):
+            if not out[k] and (m := pat.search(text)):
+                out[k] = _sentence(text, m.start())
+    return out
 
 
 # ---------------------------------------------------------------- html

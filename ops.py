@@ -77,7 +77,11 @@ class OpsClient:
                 if "quota" in r.text.lower() and "exceeded" in r.text.lower():
                     raise QuotaExceeded(r.text[:300])
                 pause = int(r.headers.get("retry-after", 0) or 0) or 30 * (attempt + 1)
-                print(f"  throttled (HTTP {r.status_code}), pausing {pause}s")
+                if pause > 3600:  # OPS sends milliseconds (seen: 289289 with CLIENT.RobotDetected)
+                    pause = pause / 1000
+                pause = min(pause, 900)
+                why = "robot detected" if "RobotDetected" in r.text else f"HTTP {r.status_code}"
+                print(f"  throttled ({why}), pausing {pause:.0f}s", flush=True)
                 time.sleep(pause)
                 kwargs["headers"] = headers
                 continue

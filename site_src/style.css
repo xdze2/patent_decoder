@@ -163,3 +163,43 @@ img.zoomable { cursor: zoom-in; }
 .navlinks a { text-decoration: none; color: #2a2424; display: block; font-weight: bold; font-size: 0.9em;
   font-family: sans-serif; opacity: 0.4; padding: 0.15em; }
 .navlinks a:hover { color: #ec4141; opacity: 1; }
+/* --- category timeline: sorted streamgraph (see drawStream in app.js) --- */
+.timeline { position: relative; max-width: 84em; margin: -.8em 0 2em; font-family: sans-serif; font-size: 80%; color: #5a5a66; }
+.timeline h4 { font-family: courier, monospace; font-size: 106%; text-transform: uppercase; letter-spacing: .08em;
+  color: #5a5a66; margin-bottom: .5em; }
+.stream svg { display: block; overflow: visible; }
+.stream .grid line { stroke: #eeeef1; stroke-width: 1; }
+.stream .grid text { fill: #979aaa; font-size: 11px; text-anchor: middle; }
+.stream .band { stroke: white; stroke-width: 1; cursor: pointer; transition: opacity .15s; }
+.stream .band:hover { opacity: .85; }
+.stream svg.has-sel .band { opacity: .3; }
+.stream svg.has-sel .band.selected { opacity: 1; }
+.stream .cross { stroke: #2a2424; stroke-width: 1; pointer-events: none; }
+.tllegend { display: flex; flex-wrap: wrap; gap: .3em 1.1em; margin-top: .6em; }
+.tlkey { cursor: pointer; font-family: serif; font-size: 118%; color: #2a2424; padding: 0 .2em; border-radius: 3px; }
+.tlkey i { display: inline-block; width: .8em; height: .8em; border-radius: 2px; margin-right: .35em; vertical-align: -.05em; }
+.tlkey small { font-family: sans-serif; font-size: 72%; color: #979aaa; }
+.tlkey:hover { color: #ec4141; }
+.tlkey.selected { background: #fbeaea; }
+.timeline .note { color: #979aaa; margin: .5em 0 0; }
+.tltip { position: absolute; background: white; color: #2a2424; padding: .4em .6em; border: 1px solid #e4e4ea;
+  border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); pointer-events: none; z-index: 10; min-width: 14em; }
+.tltip.flip { transform: translateX(calc(-100% - 28px)); }
+.tltip .th { font-weight: bold; margin-bottom: .25em; }
+.tltip div:not(.th) { display: flex; align-items: center; gap: .4em; }
+.tltip div.hov { font-weight: bold; }
+.tltip i { width: .7em; height: .7em; border-radius: 2px; flex: none; }
+.tltip b { margin-left: auto; padding-left: 1em; font-variant-numeric: tabular-nums; }
+.filter .earliest { margin-top: .4em; }
+.filter .earliest ul { margin: .2em 0 0; padding-left: 1.2em; list-style: none; }
+.filter .earliest li { margin: .1em 0; }
+.filter .earliest .y { font-variant-numeric: tabular-nums; font-weight: bold; color: #2a2424; }
+.filter .earliest a { color: #2a2424; font-family: serif; font-size: 115%; }
+.filter .earliest a:hover { color: #ec4141; }
+.filter .earliest .who { font-style: italic; margin-left: .4em; }
+/* --- patent: why / what, applicant --- */
+.boite_info .applicant { font-size: 95%; color: #8b8589; }
+.purpose { max-width: 44em; margin: .9em 0 0 2px; font-size: 105%; line-height: 1.4; }
+.purpose p { margin: 0 0 .3em; }
+.purpose .k { font-family: courier, monospace; font-size: 80%; text-transform: uppercase; letter-spacing: .08em;
+  color: #979aaa; margin-right: .5em; }

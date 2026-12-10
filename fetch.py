@@ -1,7 +1,9 @@
 """Download, for each patent in data/<category>/search.json, its first drawing page and its text.
 
-usage: uv run fetch.py <category> [-n N] [--only ID ...] [--since YEAR] [--until YEAR] [--skip-text US,DE]
+usage: uv run fetch.py <category> [-n N] [--random N] [--only ID ...] [--since YEAR] [--until YEAR] [--skip-text US,DE]
        -n N         fetch at most N patents that need a download (cached ones are not counted)
+       --random N   fetch N patents picked at random (after the --since/--until filter): a sample
+                    to judge a category before downloading all of it; --seed S to repeat a pick
        --only ID    only these patents (still indexed with the others in drawings.json)
        --since/--until  only patents published in these years (inclusive)
        --skip-text  countries whose text is not asked for (default: US, OPS has no text for
@@ -24,6 +26,7 @@ Per category:
 
 import argparse
 import json
+import random
 import re
 from pathlib import Path
 
@@ -143,6 +146,8 @@ def main():
     ap.add_argument("category")
     ap.add_argument("-n", "--limit", type=int, default=None, help="max number of patents to download")
     ap.add_argument("--only", nargs="+", default=None, help="only fetch these patent ids")
+    ap.add_argument("--random", type=int, default=None, metavar="N", help="fetch N patents picked at random")
+    ap.add_argument("--seed", type=int, default=None, help="random seed for --random")
     ap.add_argument("--since", type=int, default=None, help="only patents published this year or later")
     ap.add_argument("--until", type=int, default=None, help="only patents published this year or earlier")
     ap.add_argument("--skip-text", default="US", help="comma-separated countries whose text is not fetched ('' for none)")
@@ -156,6 +161,14 @@ def main():
     for d in (INQ, PDF, THUMB, TEXT):
         d.mkdir(parents=True, exist_ok=True)
     patents = json.loads(search_file.read_text())
+    if args.random is not None:
+        def in_years(p):
+            year = int(p["date"][:4]) if p["date"] else None
+            return not (args.since and (year is None or year < args.since)
+                        or args.until and (year is None or year > args.until))
+        pool = [p["id"] for p in patents if in_years(p) and (args.only is None or p["id"] in args.only)]
+        args.only = random.Random(args.seed).sample(pool, min(args.random, len(pool)))
+        print(f"random pick of {len(args.only)} among {len(pool)} patents")
     ops_img, ops_txt = OpsClient(service="images"), OpsClient(service="retrieval")
 
     index, failed, fetched = {}, [], 0

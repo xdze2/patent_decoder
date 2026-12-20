@@ -8,7 +8,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
 async function getJSON(path) {
-  const r = await fetch(path);
+  // no-cache: ask the server each time (an unchanged file is not sent again), so that the data always
+  // matches the images of the last build, whose names change
+  const r = await fetch(path, {cache: 'no-cache'});
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return r.json();
 }

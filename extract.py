@@ -424,12 +424,16 @@ def process(pid: str, debug: bool = False) -> dict:
     (FIGS / pid).mkdir(exist_ok=True)
 
     texts = text_mask(lines, img.shape[::-1])
-    figures, n_unk = [], 0
+    figures, n_unk, used = [], 0, set()
     kept = [(i, f) for i, f in enumerate(figs, 1) if f["bbox"]]
     for i, f in sorted(kept, key=lambda t: (t[1]["bbox"][1], t[1]["bbox"][0])):
         if f["label"] is None:
             n_unk += 1
             f["label"] = f"x{n_unk}"
+        while f["label"] in used:  # the same caption read twice (often a misread number): 5, 5b, 5c...
+            base, n = re.match(r"(.*?)([b-z]?)$", f["label"]).groups()
+            f["label"] = f"{base}{chr(ord(n or 'a') + 1)}"
+        used.add(f["label"])
         x0, y0, x1, y1 = (int(v * k) for v in f["bbox"])
         pad = int(6 * k)
         y0, x0 = max(y0 - pad, 0), max(x0 - pad, 0)

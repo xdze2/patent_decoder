@@ -337,7 +337,8 @@ def text_mask(lines: list[dict], size) -> np.ndarray:
 
 def figure_stats(crop: np.ndarray, k: float, origin: tuple[int, int], texts: np.ndarray) -> dict:
     """Measure a saved crop, back at WORK_DPI: ink pixels, ink of the biggest connected
-    stroke, share of the ink inside OCR text boxes (origin: crop corner, work px)."""
+    stroke, share of the ink inside OCR text boxes (origin: crop corner, work px),
+    solid: ink share of the fullest line along the long side, edge: distance to the page edge (share of the page)."""
     im = Image.fromarray(crop)
     im = im.resize((max(round(im.width / k), 1), max(round(im.height / k), 1)))
     ink = np.asarray(im) < INK
@@ -345,7 +346,11 @@ def figure_stats(crop: np.ndarray, k: float, origin: tuple[int, int], texts: np.
     ys, xs = np.nonzero(ink)
     h, w = texts.shape
     inside = texts[np.clip(ys + origin[1], 0, h - 1), np.clip(xs + origin[0], 0, w - 1)].mean() if len(xs) else 0
-    return {"ink": int(len(xs)), "stroke": int(np.bincount(lab.ravel())[1:].max()) if n else 0,
+    ch, cw = ink.shape
+    solid = ink.mean(axis=0 if ch > cw else 1).max()
+    edge = min(origin[0] / w, origin[1] / h, 1 - (origin[0] + cw) / w, 1 - (origin[1] + ch) / h)
+    return {"solid": round(float(solid), 2), "edge": round(edge, 3), "length": round(max(cw / w, ch / h), 2),
+            "ink": int(len(xs)), "stroke": int(np.bincount(lab.ravel())[1:].max()) if n else 0,
             "text": round(float(inside), 2)}
 
 
@@ -360,6 +365,10 @@ def junk(f: dict) -> str | None:
         return "rule"
     if f["text"] > 0.9 and f["ink"] < 2500:
         return "text"  # a caption or a word read by OCR, not a drawing
+    w, h = x1 - x0, y1 - y0
+    if (not f["captioned"] and f["solid"] >= 0.8 and f["edge"] < 0.05 and f["length"] > 0.35
+            and max(w, h) >= 4 * min(w, h)):
+        return "band"  # black strip along the side of the page, from the scanner
     return None
 
 

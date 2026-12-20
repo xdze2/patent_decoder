@@ -40,7 +40,7 @@ from config import CACHE, PDF, TEXT, load_categories
 
 SITE, SRC = Path("docs"), Path("site_src")
 IMG, DATA = SITE / "img", SITE / "data"
-EXTRACT, FIGS = CACHE / "extract", CACHE / "figures"
+EXTRACT, FIGS, CLEAN = CACHE / "extract", CACHE / "figures", CACHE / "clean"
 SHEET_MIN = 1800  # px, sheets narrower than this are not halved
 THUMB_MAX = 300  # px, longest side of a thumbnail of the category page
 # on the patent page the figures keep their relative sizes (as on the sheet): common scale, capped
@@ -116,9 +116,22 @@ def load_extract(pid: str) -> dict:
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def fig_source(f: dict) -> Path:
+    """The crop to show: cleaned by extract.py (scanner marks removed, cropped again) when it could be."""
+    return CLEAN / f["clean"]["file"] if f.get("clean") else FIGS / f["file"]
+
+
+def fig_frame(f: dict, size) -> list[float]:
+    """Where the crop shown lies on the page, in work px (extract.py crops the bbox + 6 px)."""
+    if f.get("clean"):
+        return f["clean"]["frame"]
+    x0, y0, x1, y1 = f["bbox"]
+    return [max(x0 - 6, 0), max(y0 - 6, 0), min(x1 + 6, size[0]), min(y1 + 6, size[1])]
+
+
 def kept_figures(ext: dict) -> list[dict]:
     """The extracted figures to show; extract.py flags specks, rules and stray captions as junk."""
-    real = [f for f in ext.get("figures", []) if not f.get("junk") and (FIGS / f["file"]).exists()]
+    real = [f for f in ext.get("figures", []) if not f.get("junk") and fig_source(f).exists()]
     return sorted(real, key=lambda f: fig_sort_key(f["label"]))
 
 
@@ -134,7 +147,7 @@ def export_images(pid: str):
     out.mkdir(parents=True, exist_ok=True)
     figs = kept_figures(load_extract(pid))
     for f in figs:
-        export_figure(FIGS / f["file"], out / f"fig{f['label']}.webp")
+        export_figure(fig_source(f), out / f"fig{f['label']}.webp")
     sheet = sheet_name(figs)
     export_sheet(pid, out / f"{sheet}.webp", half=bool(figs))
     main = thumb_source(figs)
@@ -163,7 +176,7 @@ def patent_record(p: dict) -> dict | None:
     figures = []
     kept = kept_figures(ext)
     for f in kept:
-        with Image.open(FIGS / f["file"]) as im:
+        with Image.open(fig_source(f)) as im:
             ow, oh = im.size
         kd = min(DETAIL_SCALE, DETAIL_MAX_H / oh)
         figures.append({"label": f["label"], "captioned": f["captioned"], "src": f"img/{pid}/fig{f['label']}.webp",
@@ -213,7 +226,8 @@ def text_record(pid: str, ext: dict, figures: list[dict]) -> dict | None:
 
     # marks, in % of the sheet and of the figure crop (bbox + 6 px, as extract.py crops)
     W, H = ext.get("size", (1, 1))
-    boxes = {fg["label"]: fg["bbox"] for fg in ext.get("figures", []) if fg.get("bbox") and not fg.get("junk")}
+    # where each figure's crop lies on the page (cleaned crops are smaller than the bbox)
+    boxes = {fg["label"]: fig_frame(fg, (W, H)) for fg in ext.get("figures", []) if fg.get("bbox") and not fg.get("junk")}
     for fig in figures:
         fig["marks"] = []
     byl = {fg["label"]: fg for fg in figures}
@@ -226,8 +240,7 @@ def text_record(pid: str, ext: dict, figures: list[dict]) -> dict | None:
         inside = [(lab, b) for lab, b in boxes.items() if b[0] <= cx <= b[2] and b[1] <= cy <= b[3] and lab in byl]
         if inside:
             lab, b = min(inside, key=lambda lb: (lb[1][2] - lb[1][0]) * (lb[1][3] - lb[1][1]))
-            crop = (max(b[0] - 6, 0), max(b[1] - 6, 0), min(b[2] + 6, W), min(b[3] + 6, H))
-            byl[lab]["marks"].append({"ref": x, "box": pct((x0, y0, x1, y1), crop)})
+            byl[lab]["marks"].append({"ref": x, "box": pct((x0, y0, x1, y1), b)})
 
     labels = {fg["label"] for fg in figures}
 

@@ -1,8 +1,8 @@
 """Extract the figures (and the header text) from the cached drawing pages.
 
 usage: uv run extract.py <category> [--only ID ...] [--debug] [--force]
-       uv run extract.py <category> --restat     re-measure the saved crops (no OCR) after
-                                                 changing junk()
+       uv run extract.py <category> --restat     clean and measure the saved crops again
+                                                 (no OCR) after changing clean.py or junk()
 
 Pipeline, per drawing page (CPU only):
   1. render the page in grayscale (work resolution: 150 dpi)
@@ -15,18 +15,21 @@ Pipeline, per drawing page (CPU only):
      strokes of one figure merge, then connected components = figure candidates
   4. each caption is given to the nearest candidate; candidates are cropped from a
      high-resolution render, with the ink of other candidates erased
-  5. each crop is measured (ink, biggest stroke, share of ink inside OCR text) and the
+  5. the scanner's marks are removed from each crop (see clean.py)
+  6. each crop is measured (ink, biggest stroke, share of ink inside OCR text) and the
      empty ones are flagged "junk": specks, rules, stray "Fig. 1" captions, stamps...
      They stay in the cache; the site leaves them out.
 
 Outputs (shared cache, re-runs skip what exists):
   data/cache/extract/<id>.json      header, figures (label, bbox), OCR lines
   data/cache/figures/<id>/fig<label>.png
+  data/cache/clean/<id>/fig<label>.png   cleaned and cropped again, when there was something to remove
   data/cache/debug/<id>.png         (--debug) page with the detected boxes drawn on it
 """
 
 import argparse
 import json
+import os
 import re
 
 import numpy as np
@@ -34,9 +37,11 @@ import pymupdf
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
+from clean import clean
 from config import CACHE, PDF, category
 
 EXTRACT, FIGS, DEBUG = CACHE / "extract", CACHE / "figures", CACHE / "debug"
+CLEAN = CACHE / "clean"
 
 WORK_DPI = 150  # resolution for OCR and segmentation
 INK = 160  # gray level below which a pixel is ink
@@ -354,6 +359,36 @@ def figure_stats(crop: np.ndarray, k: float, origin: tuple[int, int], texts: np.
             "text": round(float(inside), 2)}
 
 
+def measure(f: dict, crop: np.ndarray, size, texts: np.ndarray) -> dict:
+    """Clean a saved crop, measure what is left and flag the junk."""
+    x0, y0, x1, y1 = f["bbox"]
+    origin = (max(x0 - 6, 0), max(y0 - 6, 0))
+    k = crop.shape[1] / (min(x1 + 6, size[0]) - origin[0])
+    ink = crop < INK
+    left, removed = clean(ink, k, origin, texts)
+    src, dst = FIGS / f["file"], CLEAN / f["file"]
+    f = {key: v for key, v in f.items() if key != "clean"}
+    if removed and left.any():
+        crop = np.where(ink & ~left, 255, crop).astype(np.uint8)
+        ys, xs = np.nonzero(left)
+        pad = int(6 * k)
+        cx0, cy0 = max(int(xs.min()) - pad, 0), max(int(ys.min()) - pad, 0)
+        cut = crop[cy0 : ys.max() + 1 + pad, cx0 : xs.max() + 1 + pad]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(cut).save(dst)
+        frame = [cx0, cy0, cx0 + cut.shape[1], cy0 + cut.shape[0]]  # of the new crop, in work px of the page
+        f["clean"] = {"file": f["file"], "removed": removed,
+                      "frame": [round(v / k + origin[i % 2], 1) for i, v in enumerate(frame)]}
+    else:
+        if removed:  # nothing but marks: the figure becomes junk
+            crop = np.full_like(crop, 255)
+        if dst.exists():  # cleaned by former rules: back to the original, which the site must copy again
+            dst.unlink()
+            os.utime(src)
+    f |= figure_stats(crop, k, origin, texts)
+    return f | {"junk": junk(f)}
+
+
 def junk(f: dict) -> str | None:
     """Why a figure is not a drawing, or None. Tuned by eye on ~10k crops."""
     x0, y0, x1, y1 = f["bbox"]
@@ -405,8 +440,7 @@ def process(pid: str, debug: bool = False) -> dict:
         crop[~mine] = 255
         name = f"{pid}/fig{f['label']}.png"
         Image.fromarray(crop).save(FIGS / name)
-        f = f | {"file": name} | figure_stats(crop, k, (round(x0 / k), round(y0 / k)), texts)
-        figures.append(f | {"junk": junk(f)})
+        figures.append(measure(f | {"file": name}, crop, img.shape[::-1], texts))
 
     result = {"id": pid, "work_dpi": WORK_DPI, "size": list(img.shape[::-1]), "header": parse_header(lines),
               "figures": figures, "ocr": lines}
@@ -456,19 +490,19 @@ def main():
         print(f"[{i}/{len(ids)}] {pid}: {h.get('inventor', '?')} | {h.get('title', '?')} | figs: {figs}")
 
 
+def remeasure(r: dict):
+    texts = text_mask(r["ocr"], r["size"])
+    r["figures"] = [measure(f, np.asarray(Image.open(FIGS / f["file"]).convert("L")), r["size"], texts)
+                    for f in r["figures"]]
+
+
 def restat(ids: list[str]):
     from collections import Counter
     reasons = Counter()
     for pid in ids:
         r = json.loads((EXTRACT / f"{pid}.json").read_text())
-        texts = text_mask(r["ocr"], r["size"])
-        for f in r["figures"]:
-            crop = np.asarray(Image.open(FIGS / f["file"]).convert("L"))
-            x0, y0, x1, y1 = f["bbox"]
-            k = crop.shape[1] / (min(x1 + 6, r["size"][0]) - max(x0 - 6, 0))
-            f |= figure_stats(crop, k, (max(x0 - 6, 0), max(y0 - 6, 0)), texts)
-            f["junk"] = junk(f)
-            reasons[f["junk"]] += 1
+        remeasure(r)
+        reasons.update(f["junk"] for f in r["figures"])
         (EXTRACT / f"{pid}.json").write_text(json.dumps(r, indent=1, ensure_ascii=False))
     print(f"{len(ids)} patents; figures: " + ", ".join(f"{k or 'ok'} {v}" for k, v in reasons.most_common()))
 

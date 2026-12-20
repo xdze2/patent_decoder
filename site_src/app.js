@@ -316,7 +316,7 @@ async function patentPage() {
     const label = f.captioned ? `Fig. ${f.label}` : '';
     const caption = label + (f.legend ? ` — ${f.legend}` : '');
     return `<figure id="fig${esc(f.label)}"><span class="markable" style="width:${f.dw}px">
-        <img src="${esc(f.src)}" alt="nofig" class="zoomable" data-full="${esc(f.full)}" data-caption="${esc(caption)}">
+        <img src="${esc(f.src)}" alt="nofig" class="zoomable" data-caption="${esc(caption)}">
         ${marks(f.marks)}</span>
       <figcaption>${label ? esc(label) : '&nbsp;'}${f.legend ? `<span class=legend>${esc(f.legend)}</span>` : ''}</figcaption>
     </figure>`;
@@ -362,7 +362,7 @@ async function patentPage() {
       <div class='main'><div class='figures'>${figs}</div>${text}
         <section class='sheet' id='sheet'><h4>Drawing sheet</h4>
           <div class='markable'><img src="${esc(p.sheet.src)}" alt="sheet" loading="lazy" class="zoomable"
-            width="${p.sheet.w}" height="${p.sheet.h}" data-full="${esc(p.sheet.full)}" data-pdf="${esc(p.sheet.pdf)}"
+            width="${p.sheet.w}" height="${p.sheet.h}"
             data-caption="Drawing sheet">${marks(t?.sheet_marks)}</div>
         </section>
       </div>
@@ -394,7 +394,7 @@ function highlighting() {
 function viewer() {
   document.body.insertAdjacentHTML('beforeend', `<div id='viewer' hidden>
     <div class='vbar'><span class='vcount'></span><span class='vcap'></span>
-      <a class='vorig' target='_blank'>original image</a><a class='vpdf' target='_blank'>PDF</a>
+      <a class='vorig' target='_blank'>original image</a>
       <span class='vhint'>click: 100 % / fit · ← →: browse · Esc: close</span><a class='vclose' href='#'>✕</a></div>
     <div class='vbody'><img alt=''><a class='vnav vprev' title='previous (←)'>‹</a><a class='vnav vnext' title='next (→)'>›</a></div>
     <div class='vstrip'></div></div>`);
@@ -412,11 +412,10 @@ function viewer() {
   const show = i => {
     cur = (i + items.length) % items.length;
     const el = items[cur];
-    img.src = el.dataset.full; v.classList.remove('actual'); body.scrollTo(0, 0);
+    img.src = el.src; v.classList.remove('actual'); body.scrollTo(0, 0);
     $('.vcount', v).textContent = items.length > 1 ? `${cur + 1} / ${items.length}` : '';
     $('.vcap', v).textContent = el.dataset.caption || '';
-    $('.vorig', v).href = el.dataset.full;
-    const pdf = $('.vpdf', v); pdf.hidden = !el.dataset.pdf; pdf.href = el.dataset.pdf || '';
+    $('.vorig', v).href = el.src;
     thumbs.forEach((t, j) => t.classList.toggle('current', j === cur));
     thumbs[cur].scrollIntoView({block: 'nearest', inline: 'center'});
   };

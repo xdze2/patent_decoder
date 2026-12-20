@@ -34,8 +34,8 @@ uv run fetch.py pencil_sharpener -n 200    # download drawing pages + texts (res
 uv run fetch.py pencil_sharpener --since 1940   # ... only for some years
 uv run fetch.py coffee_maker --random 30    # a random sample, to judge a category first
 uv run extract.py pencil_sharpener          # OCR + cut out the figures (CPU only)
-uv run build_site.py                        # -> site/ (images + JSON)
-python -m http.server -d site               # then open http://localhost:8000
+uv run build_site.py                        # -> docs/ (images + JSON)
+python -m http.server -d docs               # then open http://localhost:8000
 ```
 
 Every step caches its output in `data/cache/`, which all categories share, so re-running a
@@ -50,11 +50,11 @@ for a code, which helps when writing a query.
 | [extract.py](extract.py) | finds the figures and their captions on the drawing page (RapidOCR + morphology) |
 | [patent_text.py](patent_text.py) | reads the OPS text: figure legends, parts list ("the toothed ring 6"), GB abridgments |
 | [cpc.py](cpc.py) | CPC scheme titles, cached |
-| [build_site.py](build_site.py) | exports the images and the JSON data of the viewer into `site/` |
-| [site_src/](site_src/) | the viewer: static pages + `app.js` + `style.css`, copied into `site/` |
+| [build_site.py](build_site.py) | exports the images and the JSON data of the viewer into `docs/` |
+| [site_src/](site_src/) | the viewer: static pages + `app.js` + `style.css`, copied into `docs/` |
 
-The viewer is a static JS site: the pages fetch `site/data/*.json`, so the folder has to be
+The viewer is a static JS site: the pages fetch `docs/data/*.json`, so the folder has to be
 served (browsers refuse to fetch files from `file://`). To change the look or behaviour, edit
-`site_src/` and copy it over (`cp site_src/* site/`, or re-run `build_site.py`).
+`site_src/` and copy it over (`cp site_src/* docs/`, or re-run `build_site.py`).
 
-`data/` and `site/` are not tracked by git.
+`data/` and `docs/` are not tracked by git.

@@ -7,11 +7,27 @@ import time
 import httpx
 from dotenv import load_dotenv
 
+from config import CACHE
+
 OPS = "https://ops.epo.org/3.2"
 load_dotenv()
 
 # seconds to wait after a request, depending on the service light colour
 COLOR_FACTOR = {"green": 1, "yellow": 2, "red": 4}
+MIN_WAIT = 3.0  # s between requests, even when OPS says green: bursts get the account flagged as a robot
+# when OPS blocks us, until when (unix time): shared by all the scripts, since a request sent
+# during the block seems to start it again
+BLOCKED = CACHE / "ops_blocked_until"
+
+
+def wait_if_blocked():
+    try:
+        until = float(BLOCKED.read_text())
+    except (OSError, ValueError):
+        return
+    if until > time.time():
+        print(f"  OPS blocked us earlier: waiting {until - time.time():.0f}s before the next request", flush=True)
+        time.sleep(until - time.time())
 
 
 class QuotaExceeded(Exception):
@@ -29,7 +45,7 @@ class OpsClient:
         self.http = httpx.Client(timeout=60)
         self.token = None
         self.token_time = 0
-        self.wait = 1.0  # seconds between requests, adjusted from headers
+        self.wait = MIN_WAIT  # seconds between requests, adjusted from headers
         self.last = 0.0
         self.last_response = None  # for quota_used()
 
@@ -53,13 +69,14 @@ class OpsClient:
         if color == "black":
             self.wait = 60
         else:
-            self.wait = 60 / max(per_minute, 1) * COLOR_FACTOR.get(color, 4)
+            self.wait = max(60 / max(per_minute, 1) * COLOR_FACTOR.get(color, 4), MIN_WAIT)
 
     def get(self, path: str, retries: int = 5, **kwargs) -> httpx.Response:
         """GET {OPS}/rest-services/{path}. Returns the response (404 included); raises on other errors."""
         for attempt in range(retries):
             if self.token is None or time.time() - self.token_time > 15 * 60:  # tokens last 20 min
                 self._auth()
+            wait_if_blocked()
             time.sleep(max(0, self.last + self.wait - time.time()))
 
             headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"} | kwargs.pop("headers", {})
@@ -82,6 +99,8 @@ class OpsClient:
                 pause = min(pause, 900)
                 why = "robot detected" if "RobotDetected" in r.text else f"HTTP {r.status_code}"
                 print(f"  throttled ({why}), pausing {pause:.0f}s", flush=True)
+                BLOCKED.parent.mkdir(parents=True, exist_ok=True)
+                BLOCKED.write_text(str(time.time() + pause))
                 time.sleep(pause)
                 kwargs["headers"] = headers
                 continue

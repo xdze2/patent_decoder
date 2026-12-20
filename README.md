@@ -57,4 +57,12 @@ The viewer is a static JS site: the pages fetch `docs/data/*.json`, so the folde
 served (browsers refuse to fetch files from `file://`). To change the look or behaviour, edit
 `site_src/` and copy it over (`cp site_src/* docs/`, or re-run `build_site.py`).
 
-`data/` and `docs/` are not tracked by git.
+`data/` and `docs/` are not tracked by git. To put the site online:
+
+```sh
+./publish.sh --dry-run   # what would change
+./publish.sh             # docs/ -> the gh-pages branch, served by GitHub Pages
+```
+
+The `gh-pages` branch holds a single commit, replaced at each publish, so old images do not
+pile up in the repository history.

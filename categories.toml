@@ -68,3 +68,12 @@ counts = { before_1900 = 443, before_1940 = 1421, before_1980 = 2456, date = "20
 status = "candidate"
 lanes = { "A47J31/02" = "Filter set on the cup", "A47J31/04" = "Percolators and vacuum pots", "A47J31/06" = "Filters and holders", "A47J31/10" = "Drip, water tank on top", "A47J31/12" = "Steam condensed over the filter", "A47J31/14" = "Filter in the spout", "A47J31/16" = "Inverting pots (napoletana)", "A47J31/18" = "Grounds steeped in the pot", "A47J31/20" = "Steeped, movable filter (press)", "A47J31/22" = "Centrifuges", "A47J31/24" = "Under pressure (espresso)" }
 notes = "Sampling first (fetch.py --random) to see whether the drawings are interesting: percolators, vacuum, drip, espresso."
+
+[adjustable_wrench]
+name = "Adjustable wrench (clé à molette, clé anglaise)"
+# sliding jaws, every subgroup listed: OPS does not include them in B25B13/12
+# counts per subgroup before 1980 (2026-12-20): 12: 1114, 14: 1119, 16: 1383, 18: 410, 20: 129, 22: 1355, 24: 288, 26: 43
+query = "(cpc=B25B13/12 or cpc=B25B13/14 or cpc=B25B13/16 or cpc=B25B13/18 or cpc=B25B13/20 or cpc=B25B13/22 or cpc=B25B13/24 or cpc=B25B13/26) and pd<1980"
+status = "candidate"
+lanes = { "B25B13/12" = "Sliding jaw, other", "B25B13/14" = "Rack, worm or gear", "B25B13/16" = "Screw or nut", "B25B13/18" = "Cam, wedge or lever", "B25B13/20" = "Jaw locks, other", "B25B13/22" = "Locked by ratchet or teeth", "B25B13/24" = "Locked by cam, wedge or friction", "B25B13/26" = "Locked by toggle links" }
+notes = "Sliding-jaw wrenches: screw, worm, rack, wedge and toggle mechanisms, easy to follow in a drawing."
